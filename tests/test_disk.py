@@ -68,6 +68,14 @@ def test_radiative_efficiency(schwarzschild, kerr, rn):
         [1.0 - kerr_energy(8.0, 0.0), 1.0 - float(bp.orbits.specific_energy(rn, 8.0, Q=0.5))],
         rtol=1e-12,
     )
+    # Default inner edge with array parameters: one ISCO per element, broadcast shape.
+    a = np.array([[0.0], [0.5]])
+    direction = np.array([1.0, -1.0])
+    out = dk.radiative_efficiency(kerr, a=a * direction)
+    assert out.shape == (2, 2)
+    for i, j in np.ndindex(2, 2):
+        expected = float(dk.radiative_efficiency(kerr, a=float(a[i, 0] * direction[j])))
+        assert float(out[i, j]) == pytest.approx(expected, rel=1e-12)
 
 
 @pytest.mark.parametrize(
@@ -140,6 +148,8 @@ def test_general_path_reproduces_the_static_one(rn, hayward):
 def test_refusals(rn, kerr):
     with pytest.raises(BlackPyError, match="no innermost stable circular orbit"):
         dk.radiative_efficiency(rn, Q=1.2)  # stable orbits down to the singularity region
+    with pytest.raises(BlackPyError, match=r"For the parameters \{'Q': 1.2\}"):
+        dk.radiative_efficiency(rn, Q=np.array([0.5, 1.2]))  # names the failing element
     two = bp.StaticSpherical(lambda r, A=-0.05: 1 - 2 / r + A * jnp.exp(-(((r - 15.0) / 1.5) ** 2)))
     with pytest.raises(BlackPyError, match="several marginally stable orbits"):
         dk.page_thorne_flux(two)

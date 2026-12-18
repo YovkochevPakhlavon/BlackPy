@@ -206,6 +206,23 @@ def inner_edge(metric, *, direction="prograde", r_in=None, n_scan: int = 256, **
     return edges[0]
 
 
+def _inner_edges(metric, direction, params):
+    """:func:`inner_edge` for scalar or array parameters (one call per element)."""
+    arrays = {k: np.asarray(v, dtype=float) for k, v in params.items()}
+    if all(a.ndim == 0 for a in arrays.values()):
+        return inner_edge(metric, direction=direction, **params)
+    names = list(arrays)
+    broadcast = np.broadcast_arrays(*arrays.values())
+    edges = np.empty(broadcast[0].shape)
+    for index in np.ndindex(edges.shape):
+        point = {k: float(b[index]) for k, b in zip(names, broadcast, strict=True)}
+        try:
+            edges[index] = inner_edge(metric, direction=direction, **point)
+        except BlackPyError as exc:
+            raise BlackPyError(f"For the parameters {point}: {exc}") from exc
+    return edges
+
+
 # ----------------------------------------------------------------------------- public API
 
 
@@ -221,9 +238,10 @@ def radiative_efficiency(metric, *, direction="prograde", r_in=None, **params):
     r_in : float, optional
         Inner edge in units of M; default: the ISCO (see :func:`inner_edge`).
     **params
-        Metric parameters. With the default inner edge they must be scalars
-        (the ISCO is determined first); with an explicit ``r_in`` they may be
-        arrays.
+        Metric parameters (scalars or arrays, broadcast together). With the
+        default inner edge, :func:`inner_edge` is called once per broadcast
+        element; an element whose inner edge is not defined (no ISCO, or
+        several) raises an error that names its parameter values.
 
     Returns
     -------
@@ -233,7 +251,7 @@ def radiative_efficiency(metric, *, direction="prograde", r_in=None, **params):
     """
     sign = direction_sign(direction)
     if r_in is None:
-        r_in = inner_edge(metric, direction=direction, **params)
+        r_in = _inner_edges(metric, direction, params)
     elif metric.is_rotating_class:
         require_equatorial_orbits(metric)
     return metric.evaluate(efficiency_core, params, r_in, direction=sign)
