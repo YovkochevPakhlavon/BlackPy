@@ -109,6 +109,7 @@ PUBLIC_API = {
     ],
     "blackpy.geometry": [
         "EnergyConditionResult",
+        "ExtremalResult",
         "Horizon",
         "HorizonProfile",
         "HorizonResult",
@@ -122,6 +123,7 @@ PUBLIC_API = {
         "energy_conditions",
         "ergosurface",
         "event_horizon",
+        "extremal_parameter",
         "horizon_profile",
         "horizons",
         "is_vacuum_symbolic",

@@ -74,6 +74,59 @@ Tests: Schwarzschild \(r_h = 2\); Reissner–Nordström
 \(r_\pm = 1 \pm \sqrt{1 - Q^2}\), the extremal double root at \(Q = 1\) and
 the horizonless case \(Q > 1\); Schwarzschild–de Sitter; pure de Sitter.
 
+### 2.1 Extremal parameter values
+
+**Status: derived** (the conditions are the definition of a double root; the
+algorithm is BlackPy's). `extremal_parameter` solves, for the radius \(r\) and
+one parameter \(\lambda\) with the others fixed,
+
+\[ g(r, \lambda) = 0, \qquad \partial_r g(r, \lambda) = 0, \]
+
+with \(g \to g^{rr}\) at polar angle \(\theta\) for rotating metrics (section 13),
+and requires \(f = 0\) (rotating: \(N^2 = 0\)) there as for any horizon.
+`kind="black_hole"` asks for \(\partial_r^2 g > 0\): the double root is a minimum
+of \(g\), so \(g \ge 0\) on both sides and the event horizon has merged with the
+horizon inside it. `kind="nariai"` asks for \(\partial_r^2 g < 0\): a maximum,
+the event horizon merging with the horizon outside it.
+
+*Algorithm.* On a grid of \(\lambda\) (the bracket ends and `n_param_scan` cell
+centres; the centres avoid round values such as \(a = 1\)) the outermost
+minimum (maximum) of \(g\) in \(r\) is found as a root of \(\partial_r g\)
+(section 10). The value of \(g\) there changes sign where the double root
+appears; the first sign change starts a two-dimensional Newton iteration on
+\((g, r\,\partial_r g) = 0\), whose Jacobian (with \(\partial_r^2 g\),
+\(\partial_\lambda g\), \(\partial_r\partial_\lambda g\)) comes from forward-mode
+automatic differentiation. Its determinant at the solution is
+\(-r\,\partial_\lambda g\,\partial_r^2 g\), non-zero for a non-degenerate
+extremum, so the iteration converges quadratically. A solution is accepted
+only if both residuals are below \(10^{-8}\) and the conditions above hold.
+
+For a rotating metric \(g^{rr} = 1/g_{rr}\) is not finite exactly on a root, and
+near a double root \(g_{rr}\) is a ratio of numbers at the rounding level
+(Kerr–Newman: \(\Delta = r^2 - 2r + a^2 + Q^2\) near \(r = 1\)). A Newton step that
+lands on such a point is halved, and the acceptance checks read
+\(g^{rr}\) and its derivatives from the symmetric mean at
+\(r(1 \pm 10^{-5})\), which differs from the smooth value by about
+\(\tfrac12 10^{-10} r^2 \partial_r^2 g\). The solution itself is not affected:
+Kerr–Newman values agree with \(a^2 + Q^2 = 1\) to \(3\times10^{-15}\) over
+4000 configurations. The equatorial solution is re-checked at five other polar
+angles; `theta_independent` reports whether \(g^{rr}\) and \(\partial_r g^{rr}\)
+vanish at all of them (section 13: only then is it a degenerate event horizon).
+
+*Limits used as tests.* Reissner–Nordström: \(g = 1 - 2/r + Q^2/r^2\),
+\(g' = 0 \Rightarrow r = Q^2\), \(g(Q^2) = 1 - 1/Q^2 = 0 \Rightarrow Q = 1\), \(r = 1\)
+(the general path through `as_axisymmetric()` gives the same). Kerr:
+\(g^{rr} = \Delta/\Sigma\), at the equator \(1 - 2/r + a^2/r^2\), hence
+\(a = \pm 1\), \(r = 1\). Kerr–Newman: \(a^2 + Q^2\) replaces \(a^2\), hence
+\(a^2 + Q^2 = 1\), \(r = 1\), solved for either parameter. Bardeen and Hayward:
+the closed forms of section 2. Schwarzschild–de Sitter (Nariai limit):
+\(g = 1 - 2/r - \Lambda r^2/3\), \(g' = 2/r^2 - 2\Lambda r/3 = 0 \Rightarrow
+\Lambda = 3/r^3\), then \(g = 1 - 3/r = 0 \Rightarrow r = 3\), \(\Lambda = 1/9\); this
+double root is a maximum, so `kind="black_hole"` finds nothing. A metric whose
+root of \(g^{rr}\) depends on \(\theta\) is reported with
+`theta_independent = False`. Tests: `tests/test_geometry.py`,
+`tests/test_geometry_rotating.py`.
+
 ## 3. Curvature and effective stress-energy
 
 **Status: derived, verified symbolically** (`tests/test_geometry.py::test_closed_form_curvature_matches_full_tensor_computation`).

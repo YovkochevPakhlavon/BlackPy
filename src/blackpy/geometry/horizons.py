@@ -52,12 +52,19 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 
-from blackpy._numerics import derivative, find_roots, nanmax_or_nan, nanmin_or_nan
+from blackpy._numerics import (
+    derivative,
+    find_roots,
+    nanmax_or_nan,
+    nanmin_or_nan,
+    value_and_derivative,
+)
 
 HALF_PI = 0.5 * math.pi
 
@@ -497,3 +504,327 @@ def horizons(
         message=message + profile_note,
         theta_independent=independent,
     )
+
+
+# ----------------------------------------------------------------------------- extremal values
+
+#: ``kind`` -> sign of ``d^2 g/dr^2`` at the double root.
+_EXTREMAL_KINDS = {"black_hole": 1.0, "nariai": -1.0}
+
+#: Polar angles at which the equatorial solution of a rotating metric is re-checked.
+_THETA_CHECKS = (0.3, 0.8, 1.2, 2.0, 2.6)
+
+#: Residual tolerance accepted for ``g = 0`` and ``r g' = 0`` at an extremal point.
+EXTREMAL_ATOL = 1e-8
+
+#: Relative offset of the points that replace an evaluation exactly on a root of g^rr.
+_REGULAR_OFFSET = 1e-5
+
+
+def _symmetric_mean(fn, r):
+    """Mean of ``fn`` at ``r (1 +- 1e-5)``; see :func:`_regular` for the accuracy."""
+    return 0.5 * (fn(r * (1.0 + _REGULAR_OFFSET)) + fn(r * (1.0 - _REGULAR_OFFSET)))
+
+
+def _regular(fn, r):
+    """``fn(r)``, or, where that is not finite, the mean of ``fn`` at ``r (1 +- 1e-5)``.
+
+    ``g^rr = 1 / g_rr`` of a rotating metric and its autodiff derivatives are
+    not finite exactly on a root, where ``g_rr`` is infinite. Close to a double
+    root ``g_rr`` is the ratio of two numbers near the rounding level (for
+    Kerr-Newman ``Delta = r^2 - 2r + a^2 + Q^2`` near ``r = 1``), so which points
+    hit the root exactly depends on rounding, and therefore on ``jit`` and
+    ``vmap``. At the offset ``1e-5``, ``Delta`` is about ``1e-10``, far above the
+    rounding level, so the rounding noise in ``r dg/dr`` is about ``1e-11``; the
+    symmetric mean differs from the smooth value by about ``0.5e-10 r^2 fn''``.
+    Both are below :data:`EXTREMAL_ATOL`. Under forward-mode autodiff
+    ``jnp.where`` selects the tangent of the chosen branch, so the discarded
+    branch does not poison the Jacobian.
+    """
+    centre = fn(r)
+    plus = fn(r * (1.0 + _REGULAR_OFFSET))
+    minus = fn(r * (1.0 - _REGULAR_OFFSET))
+    mean = 0.5 * (plus + minus)
+    ok_centre = jnp.isfinite(centre)
+    ok_mean = jnp.isfinite(mean)
+    # Only the selected branch matters; plus/minus are the last resort.
+    return jnp.where(
+        ok_centre, centre, jnp.where(ok_mean, mean, jnp.where(jnp.isfinite(plus), plus, minus))
+    )
+
+
+def _newton_2d(fn, x0, max_iter=80):
+    """Newton iteration for ``fn(x) = 0``, ``x = (r, lam)``, Jacobian by forward autodiff.
+
+    For a rotating metric ``g^rr = 1 / g_rr`` and its autodiff derivative are not
+    finite exactly on a root (``g_rr`` is infinite there), and Newton can land on
+    it exactly (e.g. ``r = 1`` for Kerr-Newman with ``a^2 + Q^2 = 1``). A step
+    whose end point is not finite is then halved; the iteration keeps going and
+    the error at least halves at every such step. If the half step is not finite
+    either, the iteration stops at the last finite iterate.
+    """
+    jac = jax.jacfwd(fn)
+
+    def finite(x):
+        return jnp.all(jnp.isfinite(x)) & jnp.all(jnp.isfinite(fn(x)))
+
+    def cond(state):
+        i, _x, done = state
+        return (i < max_iter) & (~done)
+
+    def body(state):
+        i, x, _done = state
+        step = jnp.linalg.solve(jac(x), fn(x))
+        full, half = x - step, x - 0.5 * step
+        ok_full = finite(full)
+        x_new = jnp.where(ok_full, full, half)
+        ok = ok_full | finite(half)
+        small = jnp.all(jnp.abs(step) <= 1e-14 * (1.0 + jnp.abs(x)))
+        return i + 1, jnp.where(ok, x_new, x), (~ok) | small
+
+    x0 = jnp.asarray(x0, dtype=jnp.float64)
+    start_ok = jnp.all(jnp.isfinite(x0))
+    _, x, _ = jax.lax.while_loop(cond, body, (0, jnp.where(start_ok, x0, 1.0), ~start_ok))
+    return jnp.where(start_ok, x, jnp.nan)
+
+
+def extremal_core(
+    metric,
+    p,
+    index,
+    lo,
+    hi,
+    curvature_sign=1.0,
+    n_param_scan=64,
+    n_scan=256,
+    theta=HALF_PI,
+):
+    """Value of parameter ``p[index]`` in ``[lo, hi]`` at which ``g`` has a double root.
+
+    Solves ``g(r, lam) = 0``, ``dg/dr(r, lam) = 0`` (``g^rr`` at polar angle
+    ``theta`` for rotating metrics) for ``(r, lam)``, the other parameters fixed.
+
+    Algorithm: on a grid of ``n_param_scan`` cell centres in ``[lo, hi]`` plus
+    the two ends, the outermost local minimum (``curvature_sign = 1``, black
+    hole extremality) or maximum (``curvature_sign = -1``, Nariai limit) of
+    ``g`` in ``r`` is located with
+    :func:`blackpy._numerics.find_roots` applied to ``dg/dr``; the value of
+    ``g`` there changes sign where the double root appears. The first sign
+    change in ``lam`` starts a two-dimensional Newton iteration on
+    ``(g, dg/dr) = 0`` with the Jacobian from forward autodiff. The solution
+    is accepted only if both residuals are below :data:`EXTREMAL_ATOL`, the
+    curvature has the requested sign, ``lam`` lies in the bracket, ``r`` in
+    the metric's ``r_range`` and ``f`` (rotating: the squared lapse) also
+    vanishes there.
+
+    Returns
+    -------
+    value, radius : float
+        Extremal parameter value and radius of the double root; NaN if none.
+    n_found : int
+        Number of sign changes found on the grid (more than one: the bracket
+        contains several extremal values and the one at the smallest ``lam``
+        is returned).
+    theta_independent : bool
+        Rotating metrics: whether ``g^rr`` and its radial derivative vanish
+        at the solution at every checked polar angle. Always true for static
+        metrics.
+    """
+    r_min, r_max = metric.r_range
+
+    def with_value(lam):
+        return p.at[index].set(lam)
+
+    def g_of(lam, th=theta):
+        return _horizon_functions(metric, with_value(lam), th)[0]
+
+    def outer_extremum(lam):
+        g = g_of(lam)
+        crit, _ = find_roots(derivative(g), r_min, r_max, n_scan=n_scan, max_roots=4)
+        safe = jnp.where(jnp.isfinite(crit), crit, 1.0)
+        curvature = jax.vmap(derivative(g, 2))(safe)
+        r_c = nanmax_or_nan(crit, curvature_sign * curvature > 0.0)
+        return jnp.where(jnp.isfinite(r_c), g(jnp.where(jnp.isfinite(r_c), r_c, 1.0)), jnp.nan), r_c
+
+    # Bracket ends plus cell centres: the centres avoid round values such as a = 1,
+    # where g^rr of a rotating metric is not differentiable at its double root.
+    centres = lo + (hi - lo) * (jnp.arange(n_param_scan) + 0.5) / n_param_scan
+    grid = jnp.concatenate([jnp.array([lo]), centres, jnp.array([hi])])
+    phi, r_c = jax.vmap(outer_extremum)(grid)
+    nonneg = phi >= 0.0
+    valid = jnp.isfinite(phi[:-1]) & jnp.isfinite(phi[1:])
+    crossing = valid & (nonneg[:-1] != nonneg[1:])
+    n_found = jnp.sum(crossing)
+    i = jnp.argmax(crossing)
+    t = phi[i] / (phi[i] - phi[i + 1])
+    lam0 = grid[i] + t * (grid[i + 1] - grid[i])
+    r0 = r_c[i] + t * (r_c[i + 1] - r_c[i])
+
+    def raw_system(r, lam, th):
+        value, slope = value_and_derivative(g_of(lam, th), r)
+        return jnp.stack([value, r * slope])
+
+    def system(x, th=theta):
+        return _regular(lambda r: raw_system(r, x[1], th), x[0])
+
+    x = _newton_2d(system, jnp.where(n_found > 0, jnp.stack([r0, lam0]), jnp.nan))
+    r_star, lam_star = x[0], x[1]
+    safe_r = jnp.where(jnp.isfinite(r_star), r_star, 1.0)
+    safe_lam = jnp.where(jnp.isfinite(lam_star), lam_star, lo)
+    # Checks. For a rotating metric the values exactly at the double root may be
+    # rounding artefacts (g_rr infinite or 0/0), so they are read from the symmetric
+    # mean at r (1 +- 1e-5) (see _symmetric_mean).
+    check = _symmetric_mean if metric.is_rotating_class else (lambda fn, r: fn(r))
+
+    def residual_at(th):
+        return jnp.abs(check(lambda r: raw_system(r, safe_lam, th), safe_r))
+
+    residual = residual_at(theta)
+    curvature = check(derivative(g_of(safe_lam), 2), safe_r)
+    if metric.is_rotating_class:
+        lapse = metric.lapse2_array(safe_r, theta, with_value(safe_lam))
+    else:
+        lapse = metric.f_array(safe_r, with_value(safe_lam))
+    accept = (
+        jnp.isfinite(r_star)
+        & jnp.isfinite(lam_star)
+        & jnp.all(residual <= EXTREMAL_ATOL)
+        & (curvature_sign * curvature > 0.0)
+        & (lam_star >= lo)
+        & (lam_star <= hi)
+        & (r_star >= r_min)
+        & (r_star <= r_max)
+        & (jnp.abs(lapse) <= F_ZERO_ATOL)
+    )
+    if metric.is_rotating_class:
+        off_equator = jnp.stack([residual_at(th) for th in _THETA_CHECKS])
+        independent = jnp.all(off_equator <= EXTREMAL_ATOL)
+    else:
+        independent = jnp.array(True)
+    return (
+        jnp.where(accept, lam_star, jnp.nan),
+        jnp.where(accept, r_star, jnp.nan),
+        n_found,
+        independent & accept,
+    )
+
+
+class ExtremalResult(NamedTuple):
+    """Result of :func:`extremal_parameter` (arrays with the broadcast shape).
+
+    Attributes
+    ----------
+    value : jax.Array
+        Value of the solved parameter at which the horizon is degenerate;
+        NaN where none was found in the bracket.
+    radius : jax.Array
+        Radius of the degenerate (double) horizon in units of M.
+    n_found : jax.Array of int
+        Number of extremal values detected in the bracket. If it exceeds 1,
+        ``value`` is the smallest one; narrow the bracket to select another.
+    theta_independent : jax.Array of bool or None
+        Rotating metrics: True if ``g^rr`` and its radial derivative vanish
+        at the solution at all checked polar angles (only then is the double
+        root of ``g^rr`` a degenerate event horizon; see
+        :func:`horizon_profile`). ``None`` for static metrics.
+    """
+
+    value: jax.Array
+    radius: jax.Array
+    n_found: jax.Array
+    theta_independent: jax.Array | None
+
+
+def extremal_parameter(
+    metric,
+    parameter: str,
+    *,
+    bracket: tuple[float, float],
+    kind: str = "black_hole",
+    theta: float = HALF_PI,
+    n_param_scan: int = 64,
+    n_scan: int = 256,
+    **params,
+) -> ExtremalResult:
+    r"""Parameter value at which a horizon becomes degenerate (vectorised).
+
+    Solves :math:`g(r) = 0`, :math:`g'(r) = 0` for the radius and for one
+    metric parameter, the others held fixed (``g`` is :math:`g^{rr}` at
+    polar angle ``theta`` for rotating metrics). Derivatives come from
+    automatic differentiation; see theory section 2.1.
+
+    Parameters
+    ----------
+    metric : StaticSpherical or StationaryAxisymmetric
+    parameter : str
+        Name of the parameter to solve for.
+    bracket : (float, float)
+        Search interval for that parameter; it must lie within the
+        parameter's bounds.
+    kind : {"black_hole", "nariai"}
+        ``"black_hole"``: the event horizon merges with the horizon inside it
+        (a double root at a local minimum of ``g``; extremal
+        Reissner-Nordström, Kerr, Kerr-Newman). ``"nariai"``: the event horizon
+        merges with the horizon outside it, usually the cosmological horizon
+        (a double root at a local maximum of ``g``; Nariai limit of
+        Schwarzschild-de Sitter).
+    theta : float
+        Rotating metrics only: polar angle in radians (default: the equator).
+    n_param_scan : int
+        Number of grid points in ``bracket`` used to locate the solution.
+    n_scan : int
+        Number of radial scan points on the metric's ``r_range``.
+    **params
+        The other metric parameters (scalars or arrays).
+
+    Returns
+    -------
+    ExtremalResult
+        ``value`` and ``radius`` are NaN where no extremal configuration of
+        the requested kind lies in the bracket. Kerr: ``a = 1``, ``r = 1``;
+        Reissner-Nordström: ``Q = 1``, ``r = 1``; Kerr-Newman:
+        :math:`a^2 + Q^2 = 1`; Schwarzschild-de Sitter (``kind="nariai"``):
+        :math:`\Lambda = 1/9`, ``r = 3``.
+
+    Raises
+    ------
+    ValueError
+        For an unknown parameter or kind, an invalid bracket, or if the
+        solved parameter is also passed as a keyword.
+    """
+    if parameter not in metric.param_names:
+        raise ValueError(
+            f"Metric '{metric.name}' has no parameter '{parameter}'. Available parameters: "
+            f"{list(metric.param_names) or 'none'}."
+        )
+    if parameter in params:
+        raise ValueError(
+            f"'{parameter}' is the parameter being solved for; do not pass it as a keyword. "
+            "Set its search interval with bracket=(low, high)."
+        )
+    if kind not in _EXTREMAL_KINDS:
+        raise ValueError(f"kind must be one of {sorted(_EXTREMAL_KINDS)}, got {kind!r}.")
+    lo, hi = (float(b) for b in bracket)
+    index = metric.param_names.index(parameter)
+    low, high = metric.parameters[index].bounds
+    if not (math.isfinite(lo) and math.isfinite(hi) and lo < hi):
+        raise ValueError(f"bracket must be two finite numbers low < high, got {bracket}.")
+    if lo < low or hi > high:
+        raise ValueError(
+            f"bracket {bracket} leaves the bounds {(low, high)} of '{parameter}'; choose a "
+            "bracket inside them."
+        )
+    rotating = metric.is_rotating_class
+    options = {
+        "index": index,
+        "lo": lo,
+        "hi": hi,
+        "curvature_sign": _EXTREMAL_KINDS[kind],
+        "n_param_scan": int(n_param_scan),
+        "n_scan": int(n_scan),
+        "theta": float(theta) if rotating else HALF_PI,
+    }
+    value, radius, n_found, independent = metric.evaluate(
+        extremal_core, {**params, parameter: lo}, **options
+    )
+    return ExtremalResult(value, radius, n_found, independent if rotating else None)

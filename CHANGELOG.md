@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `blackpy.geometry.extremal_parameter` and `ExtremalResult`: the value of one
+  metric parameter at which a horizon becomes degenerate (`g = g' = 0`, with
+  `g^rr` for rotating metrics), vectorised over the other parameters.
+  `kind="black_hole"` (extremal Reissner–Nordström, Kerr, Kerr–Newman) or
+  `kind="nariai"` (Nariai limit of Schwarzschild–de Sitter); rotating results
+  report whether the double root is theta-independent. Theory section 2.1.
+
 ### Changed
 - `blackpy.disk.radiative_efficiency` accepts array parameters with the default
   inner edge: the ISCO is found for each broadcast element (before, an explicit

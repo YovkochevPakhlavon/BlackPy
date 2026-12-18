@@ -58,6 +58,7 @@ Static and rotating metric classes, the built-in catalogue, parametrised metrics
 Horizons, curvature, effective source and energy conditions.
 
 ::: blackpy.geometry.energy_conditions.EnergyConditionResult
+::: blackpy.geometry.horizons.ExtremalResult
 ::: blackpy.geometry.horizons.Horizon
 ::: blackpy.geometry.horizons.HorizonProfile
 ::: blackpy.geometry.horizons.HorizonResult
@@ -71,6 +72,7 @@ Horizons, curvature, effective source and energy conditions.
 ::: blackpy.geometry.energy_conditions.energy_conditions
 ::: blackpy.geometry.horizons.ergosurface
 ::: blackpy.geometry.horizons.event_horizon
+::: blackpy.geometry.horizons.extremal_parameter
 ::: blackpy.geometry.horizons.horizon_profile
 ::: blackpy.geometry.horizons.horizons
 ::: blackpy.geometry.curvature.is_vacuum_symbolic

@@ -227,3 +227,54 @@ def test_report_runs_for_symbolic_and_numeric(rn):
     assert "event horizon" in text and "rho = Q**2/(8*pi*r**4)" in text
     numeric = StaticSpherical(lambda r: 1 - 2 / r)
     assert "Symbolic checks skipped" in geo.report(numeric)
+
+
+# ----------------------------------------------------------------------------- extremal values
+
+
+def test_extremal_parameter_reissner_nordstrom(rn):
+    res = geo.extremal_parameter(rn, "Q", bracket=(0.0, 2.0))
+    assert float(res.value) == pytest.approx(1.0, abs=1e-13)
+    assert float(res.radius) == pytest.approx(1.0, abs=1e-7)
+    assert int(res.n_found) == 1 and res.theta_independent is None
+    # General (rotating) path against the static one.
+    general = geo.extremal_parameter(rn.as_axisymmetric(), "Q", bracket=(0.0, 2.0))
+    assert float(general.value) == pytest.approx(float(res.value), abs=1e-13)
+    assert bool(general.theta_independent)
+    # No extremal configuration in the bracket: NaN, not an error.
+    none = geo.extremal_parameter(rn, "Q", bracket=(1.2, 2.0))
+    assert np.isnan(float(none.value)) and int(none.n_found) == 0
+
+
+def test_extremal_parameter_regular_black_holes(bardeen, hayward):
+    # Closed forms of theory section 2: q_c = l_c = 4/(3 sqrt 3).
+    q_c = 4.0 / (3.0 * math.sqrt(3.0))
+    b = geo.extremal_parameter(bardeen, "q", bracket=(0.0, 1.5))
+    h = geo.extremal_parameter(hayward, "l", bracket=(0.0, 1.5))
+    assert float(b.value) == pytest.approx(q_c, abs=1e-12)
+    assert float(b.radius) == pytest.approx(4.0 * math.sqrt(6.0) / 9.0, abs=1e-7)
+    assert float(h.value) == pytest.approx(q_c, abs=1e-12)
+    assert float(h.radius) == pytest.approx(4.0 / 3.0, abs=1e-7)
+
+
+def test_extremal_parameter_nariai_limit(sds):
+    # g = g' = 0 for g = 1 - 2/r - Lambda r^2/3 gives Lambda = 1/9, r = 3 (theory 2.1).
+    res = geo.extremal_parameter(sds, "Lambda", bracket=(0.0, 0.5), kind="nariai")
+    assert float(res.value) == pytest.approx(1.0 / 9.0, abs=1e-13)
+    assert float(res.radius) == pytest.approx(3.0, abs=1e-7)
+    # The double root is a maximum of g: there is no black hole extremality.
+    bh = geo.extremal_parameter(sds, "Lambda", bracket=(0.0, 0.5), kind="black_hole")
+    assert np.isnan(float(bh.value)) and int(bh.n_found) == 0
+
+
+def test_extremal_parameter_refusals(rn):
+    with pytest.raises(ValueError, match="no parameter 'q'"):
+        geo.extremal_parameter(rn, "q", bracket=(0.0, 2.0))
+    with pytest.raises(ValueError, match="do not pass it"):
+        geo.extremal_parameter(rn, "Q", bracket=(0.0, 2.0), Q=0.5)
+    with pytest.raises(ValueError, match="kind must be"):
+        geo.extremal_parameter(rn, "Q", bracket=(0.0, 2.0), kind="extremal")
+    with pytest.raises(ValueError, match="low < high"):
+        geo.extremal_parameter(rn, "Q", bracket=(2.0, 0.0))
+    with pytest.raises(ValueError, match="leaves the bounds"):
+        geo.extremal_parameter(rn, "Q", bracket=(-1.0, 2.0))

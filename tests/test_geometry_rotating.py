@@ -314,3 +314,40 @@ def test_report_for_rotating_metrics(kerr, johannsen):
         lambda r, theta: r**2,
     )
     assert "numerical callables" in geo.report(numeric, symbolic=True)
+
+
+def test_extremal_parameter_kerr(kerr):
+    res = geo.extremal_parameter(kerr, "a", bracket=(0.0, 1.5))
+    assert float(res.value) == pytest.approx(1.0, abs=1e-13)
+    assert float(res.radius) == pytest.approx(1.0, abs=1e-7)
+    assert int(res.n_found) == 1 and bool(res.theta_independent)
+    # Both a = -1 and a = +1 lie in a symmetric bracket: the smaller is returned.
+    both = geo.extremal_parameter(kerr, "a", bracket=(-1.5, 1.5))
+    assert float(both.value) == pytest.approx(-1.0, abs=1e-13) and int(both.n_found) == 2
+
+
+def test_extremal_parameter_kerr_newman_vectorised(kerr_newman):
+    # a^2 + Q^2 = 1, solved for either parameter, the other one an array.
+    x = np.linspace(0.0, 0.99, 12)
+    for solved, other in (("Q", "a"), ("a", "Q")):
+        res = geo.extremal_parameter(kerr_newman, solved, bracket=(0.0, 1.4), **{other: x})
+        assert res.value.shape == x.shape
+        np.testing.assert_allclose(res.value, np.sqrt(1.0 - x**2), atol=1e-13)
+        np.testing.assert_allclose(res.radius, 1.0, atol=1e-7)
+        assert np.all(res.theta_independent)
+
+
+def test_extremal_parameter_reports_theta_dependence():
+    r, theta, q = sp.symbols("r theta Q", positive=True)
+    f = 1 - 2 / r + q**2 / r**2
+    toy = StationaryAxisymmetric.from_sympy(
+        -f,
+        0,
+        r**2 * sp.sin(theta) ** 2,
+        1 / (f + sp.cos(theta) ** 2 / 10),
+        r**2,
+        parameters={"Q": 0.0},
+    )
+    res = geo.extremal_parameter(toy, "Q", bracket=(0.0, 2.0))
+    assert float(res.value) == pytest.approx(1.0, abs=1e-13)  # equatorial solution
+    assert not bool(res.theta_independent)

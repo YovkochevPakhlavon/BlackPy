@@ -367,6 +367,36 @@ print(bp.geometry.horizon_profile(kerr, a=0.9).theta_independent)
 True
 ```
 
+`extremal_parameter(metric, parameter, *, bracket, kind="black_hole", theta=pi/2, **params)`
+finds the value of one parameter at which a horizon becomes degenerate, by
+solving \(g = 0\), \(g' = 0\) (\(g^{rr}\) for rotating metrics) for the radius
+and that parameter, the others fixed (theory
+[section 2.1](theory.md#21-extremal-parameter-values)). `kind="black_hole"`: the
+event horizon merges with the horizon inside it (extremal Reissner–Nordström,
+Kerr, Kerr–Newman); `kind="nariai"`: it merges with the horizon outside it,
+usually the cosmological one. The result `ExtremalResult(value, radius, n_found,
+theta_independent)` is vectorised over the other parameters; `value` is NaN
+where the bracket contains no such configuration, and if `n_found > 1` it is
+the smallest of several (narrow the bracket to pick another).
+
+```python
+ext = bp.geometry.extremal_parameter(rn, "Q", bracket=(0.0, 2.0))
+print(round(float(ext.value), 10), round(float(ext.radius), 6), int(ext.n_found))
+kerr_newman = bp.metric.KerrNewman()
+kn = bp.geometry.extremal_parameter(
+    kerr_newman, "Q", bracket=(0.0, 1.4), a=np.array([0.0, 0.6, 0.9])
+)
+print(np.round(np.asarray(kn.value), 6), np.asarray(kn.theta_independent))
+nariai = bp.geometry.extremal_parameter(sds, "Lambda", bracket=(0.0, 0.5), kind="nariai")
+print(round(float(nariai.value), 10), round(float(nariai.radius), 6))
+```
+
+```text title="Output"
+1.0 1.0 1
+[1.      0.8     0.43589] [ True  True  True]
+0.1111111111 3.0
+```
+
 ### Curvature and the effective source
 
 `kretschmann(metric, r, theta=None, **params)`,
@@ -1355,7 +1385,7 @@ are the metric (and plasma) parameters in the metric's own units.
 
 | Function | Arguments with units | Returns, with units |
 |---|---|---|
-| `geometry.horizons`, `event_horizon`, `cosmological_horizon`, `horizon_profile` | `theta` [rad] | radii [M]; `HorizonProfile.theta` [rad] |
+| `geometry.horizons`, `event_horizon`, `cosmological_horizon`, `horizon_profile`, `extremal_parameter` | `theta` [rad] | radii [M]; `HorizonProfile.theta` [rad] |
 | `geometry.ergosurface` | `theta` [rad] | radius [M] |
 | `geometry.kretschmann`, `ricci_scalar`, `einstein_tensor` | `r` [M], `theta` [rad] | [M⁻⁴], [M⁻²], [M⁻²] |
 | `geometry.stress_energy`, `effective_source`, `energy_conditions` | `r` [M], `theta` [rad] | \(\rho, p_r, p_t\) [M⁻²] (\(G = c = 1\)) |

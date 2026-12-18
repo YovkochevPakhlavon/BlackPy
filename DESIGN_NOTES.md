@@ -411,3 +411,13 @@ status sections of the v0.2 and v0.3 sessions were replaced by this one.
     the origin of the factor 4 of `bambi2019`, which stays labelled empirical
     (the default Delta C is `fractional_rms`). The theory page keeps saying
     which of these sources were not accessed.
+58. **`extremal_parameter` is added in 1.0.0** (owner's decision, 2026-12-18:
+    1.0 is not released yet, so the frozen API of decision 38 still admits it;
+    adding names is allowed anyway). It solves `g = g' = 0` for the radius and
+    one parameter by a parameter scan plus a two-dimensional autodiff Newton
+    iteration (theory section 2.1), rather than bisection on `event_horizon`,
+    which needs a NaN boundary and works only for the black hole kind. Several
+    extremal values in one bracket: the smallest is returned and `n_found`
+    says how many there are (fixed-size output for `vmap`). For rotating
+    metrics the checks read `g^rr` at `r (1 +- 1e-5)` because `1/g_rr` is a
+    ratio of rounding-level numbers at a double root.

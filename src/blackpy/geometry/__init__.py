@@ -15,12 +15,14 @@ from blackpy.geometry.curvature import (
 )
 from blackpy.geometry.energy_conditions import EnergyConditionResult, energy_conditions
 from blackpy.geometry.horizons import (
+    ExtremalResult,
     Horizon,
     HorizonProfile,
     HorizonResult,
     cosmological_horizon,
     ergosurface,
     event_horizon,
+    extremal_parameter,
     horizon_profile,
     horizons,
 )
@@ -28,6 +30,7 @@ from blackpy.geometry.report import report
 
 __all__ = [
     "EnergyConditionResult",
+    "ExtremalResult",
     "Horizon",
     "HorizonProfile",
     "HorizonResult",
@@ -41,6 +44,7 @@ __all__ = [
     "energy_conditions",
     "ergosurface",
     "event_horizon",
+    "extremal_parameter",
     "horizon_profile",
     "horizons",
     "is_vacuum_symbolic",
