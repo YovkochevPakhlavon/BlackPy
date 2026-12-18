@@ -1,5 +1,8 @@
 """Metric construction, parameters, and autodiff vs symbolic derivatives (items 3, 4)."""
 
+import functools
+
+import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -56,6 +59,71 @@ def test_from_sympy_general_f_g_h():
     assert "dt^2" in m.latex()
     with pytest.raises(ValueError, match="not listed"):
         StaticSpherical.from_sympy(1 - 2 / r + a / r**2, parameters=())
+
+
+def _smeared_mass_callable(r, ell=0.5):
+    return 1 - 2 * jax.scipy.special.erf(r / ell) / r
+
+
+def test_from_sympy_erf_and_erfc_match_jax_callables():
+    """sympy 1.14 binds erf/erfc to math.erf under modules="jax"; from_sympy maps them."""
+    r, ell = sp.symbols("r ell", positive=True)
+    for expr in (1 - 2 * sp.erf(r / ell) / r, 1 - 2 / r + 2 * sp.erfc(r / ell) / r):
+        symbolic = StaticSpherical.from_sympy(expr, parameters={"ell": 0.5})
+        numeric = StaticSpherical(_smeared_mass_callable)
+        p = jnp.array([0.5])
+        f_sym = functools.partial(symbolic.f_array, p=p)
+        f_num = functools.partial(numeric.f_array, p=p)
+        for x in (1.0, 2.5, 7.0):
+            assert np.isclose(f_sym(x), f_num(x), rtol=1e-14)
+            d_sym = jax.jit(derivative(f_sym))(x)
+            assert np.isclose(d_sym, derivative(f_num)(x), rtol=1e-13)
+        # Known limit: ell -> 0 is Schwarzschild (horizon at 2M, ISCO at 6M).
+        assert np.isclose(bp.geometry.event_horizon(symbolic, ell=0.05), 2.0, rtol=1e-10)
+        assert np.isclose(bp.orbits.isco(symbolic, ell=0.05), 6.0, rtol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "expr",
+    [
+        lambda x: sp.erf(x),
+        lambda x: sp.erfc(x),
+        lambda x: sp.erfinv(x / 4),
+        lambda x: sp.erfcinv(x / 4),
+        lambda x: sp.erf2(x / 2, x),
+        lambda x: sp.gamma(x),
+        lambda x: sp.beta(x, 2),
+        lambda x: sp.digamma(x),
+        lambda x: sp.polygamma(1, x),
+        lambda x: sp.Ei(x),
+    ],
+)
+def test_from_sympy_special_functions_value_and_derivative(expr):
+    r = sp.Symbol("r", positive=True)
+    e = expr(r)
+    m = StaticSpherical.from_sympy(1 - 2 / r + e / r**2)
+    p = jnp.zeros(0)
+
+    def exact(expression, x):
+        # sympy cannot evalf these two; use their definitions (sympy docs).
+        expression = expression.replace(sp.erfcinv, lambda z: sp.erfinv(1 - z))
+        expression = expression.replace(sp.erf2, lambda a, b: sp.erf(b) - sp.erf(a))
+        value = complex(expression.subs(r, x).evalf(30))
+        assert abs(value.imag) < 1e-20  # mpmath may leave a zero imaginary part
+        return value.real
+
+    for x in (0.7, 1.3, 2.9):
+        exact_f = exact(1 - 2 / r + e / r**2, x)
+        exact_d = exact(sp.diff(1 - 2 / r + e / r**2, r), x)
+        assert np.isclose(jax.jit(m.f_array)(x, p), exact_f, rtol=1e-12)
+        assert np.isclose(derivative(lambda y: m.f_array(y, p))(x), exact_d, rtol=1e-11)
+
+
+def test_from_sympy_refuses_functions_without_jax_implementation():
+    r = sp.Symbol("r", positive=True)
+    for bad in (sp.besselj(0, r), sp.loggamma(r)):
+        with pytest.raises(ValueError, match="cannot convert"):
+            StaticSpherical.from_sympy(1 - 2 / r + bad / r**3)
 
 
 def test_symbolic_unavailable_for_callable_metric():

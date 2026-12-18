@@ -39,6 +39,7 @@ import numpy as np
 
 from blackpy._numerics import value_and_derivative
 from blackpy.errors import SymbolicUnavailableError
+from blackpy.metric._sympy_jax import lambdify_jax
 from blackpy.metric.base import (
     DEFAULT_R_RANGE,
     Metric,
@@ -202,6 +203,9 @@ class StationaryAxisymmetric(Metric):
     ) -> StationaryAxisymmetric:
         """Build a metric from sympy expressions.
 
+        Special functions are converted as in
+        :meth:`blackpy.metric.StaticSpherical.from_sympy`.
+
         Parameters
         ----------
         g_tt, g_tphi, g_phiphi, g_rr, g_thth : sympy.Expr
@@ -250,7 +254,11 @@ class StationaryAxisymmetric(Metric):
                 )
         by_name = {s.name: s for s in other}
         symbols = tuple(by_name.get(p.name, sp.Symbol(p.name, real=True)) for p in params)
-        fns = [sp.lambdify([r, theta, *symbols], e, modules="jax") for e in exprs]
+        labels = ("g_tt", "g_tphi", "g_phiphi", "g_rr", "g_thth")
+        fns = [
+            lambdify_jax([r, theta, *symbols], e, label=lab)
+            for e, lab in zip(exprs, labels, strict=True)
+        ]
         metric = cls(
             *fns,
             parameters=params,

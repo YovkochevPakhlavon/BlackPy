@@ -27,6 +27,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from blackpy.errors import SymbolicUnavailableError
+from blackpy.metric._sympy_jax import lambdify_jax
 
 #: Default radial search range (in units of M) for horizons, orbits and photon spheres.
 DEFAULT_R_RANGE: tuple[float, float] = (1e-3, 1e4)
@@ -401,7 +402,11 @@ class StaticSpherical(Metric):
 
         The expressions are converted once to JAX functions with
         ``sympy.lambdify(..., modules="jax")``; the symbolic form is kept for
-        geometry checks and LaTeX output.
+        geometry checks and LaTeX output. The special functions ``erf``,
+        ``erfc``, ``erfinv``, ``erfcinv``, ``erf2``, ``gamma``, ``beta``,
+        ``polygamma`` (and ``digamma``) and ``Ei`` are mapped to
+        ``jax.scipy.special``; an expression containing a function without a
+        JAX implementation is refused with a ``ValueError``.
 
         Parameters
         ----------
@@ -450,13 +455,13 @@ class StaticSpherical(Metric):
         by_name = {s.name: s for s in other}
         symbols = tuple(by_name.get(p.name, sp.Symbol(p.name, real=True)) for p in params)
 
-        def lam(expr):
-            return sp.lambdify([r, *symbols], expr, modules="jax")
+        def lam(expr, label):
+            return lambdify_jax([r, *symbols], expr, label=label)
 
         metric = cls(
-            lam(f),
-            None if g is None else lam(g_expr),
-            None if h is None else lam(h_expr),
+            lam(f, "f"),
+            None if g is None else lam(g_expr, "g"),
+            None if h is None else lam(h_expr, "h"),
             parameters=params,
             name=name,
             asymptotically_flat=asymptotically_flat,

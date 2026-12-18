@@ -67,6 +67,20 @@ def test_constructor_errors():
         )
 
 
+def test_from_sympy_special_functions_rotating():
+    r, theta, ell = sp.symbols("r theta ell", positive=True)
+    f = 1 - 2 * sp.erf(r / ell) / r
+    m = StationaryAxisymmetric.from_sympy(
+        -f, 0, r**2 * sp.sin(theta) ** 2, 1 / f, r**2, parameters={"ell": 0.5}
+    )
+    expected = -(1 - 2 * math.erf(3.0 / 0.5) / 3.0)
+    assert np.isclose(m.g_tt(3.0, 1.0, ell=0.5), expected, rtol=1e-14)
+    with pytest.raises(ValueError, match="g_tt"):
+        StationaryAxisymmetric.from_sympy(
+            -f + sp.besselj(0, r), 0, r**2 * sp.sin(theta) ** 2, 1 / f, r**2
+        )
+
+
 def test_from_sympy_latex_and_parameter_handling(kerr):
     assert kerr.is_symbolic and kerr.spin_parameter == "a"
     assert kerr.latex().startswith("ds^2 = ") and r"d\phi^2" in kerr.latex()
