@@ -194,6 +194,11 @@ metric functions of \(ds^2 = -f\,dt^2 + dr^2/g + h\,d\Omega^2\) (`g` defaults
 to `f`, `h` to \(r^2\)). sympy runs the geometry checks once, then the
 expressions are converted to JAX. Rotating metrics:
 `StationaryAxisymmetric.from_sympy(g_tt=..., g_tphi=..., g_phiphi=..., g_rr=..., g_thth=...)`.
+The special functions `erf`, `erfc`, `erfinv`, `erfcinv`, `erf2`, `gamma`,
+`beta`, `polygamma` (with `digamma`) and `Ei` are converted to their
+`jax.scipy.special` versions; an expression with any other function that has no
+JAX implementation (for example `besselj`) is refused when the metric is built.
+Define such a metric with JAX callables instead (next section).
 
 ```python
 import sympy as sp
@@ -759,7 +764,8 @@ deflection_angle is implemented for static, spherically symmetric metrics only. 
 ## 7. Thin disks (`blackpy.disk`)
 
 Novikov–Thorne thin disks: `inner_edge(metric, **params)` (the ISCO, or an
-explicit `r_in`), `radiative_efficiency(metric, **params)` (\(1 - E_{\rm ISCO}\)),
+explicit `r_in`), `radiative_efficiency(metric, **params)` (\(1 - E_{\rm ISCO}\);
+the parameters may be arrays, with one ISCO found per element),
 `page_thorne_flux(metric, r=None, *, n=96, **params) -> DiskProfile(r, flux, temperature, r_in, r_max, flux_max, efficiency)`
 (flux per unit accretion rate in units \(G = c = M = 1\), temperature
 normalised to its maximum). Predictions only: comparing with spectra needs ray

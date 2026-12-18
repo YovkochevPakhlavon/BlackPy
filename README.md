@@ -29,6 +29,8 @@ python3 -m venv .venv
 From the repository (editable, with test and documentation tools):
 
 ```bash
+git clone https://github.com/YovkochevPakhlavon/BlackPy
+cd BlackPy
 python3 -m venv .venv
 .venv/bin/python -m pip install -e ".[dev,docs]"
 ```

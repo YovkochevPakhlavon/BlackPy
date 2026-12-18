@@ -69,10 +69,20 @@ confirmed. See [Data registry](data.md).
 
 ## Installation
 
+Once released on PyPI:
+
 ```text
 python3 -m venv .venv
-.venv/bin/python -m pip install blackpy-gr          # once released on PyPI
-.venv/bin/python -m pip install -e ".[dev,docs]"    # from the repository
+.venv/bin/python -m pip install blackpy-gr
+```
+
+From the repository (editable install):
+
+```text
+git clone https://github.com/YovkochevPakhlavon/BlackPy
+cd BlackPy
+python3 -m venv .venv
+.venv/bin/python -m pip install -e ".[dev,docs]"
 ```
 
 The distribution name is `blackpy-gr`; the import name is `blackpy`. Details,

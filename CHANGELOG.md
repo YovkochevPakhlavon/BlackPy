@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- `blackpy.disk.radiative_efficiency` accepts array parameters with the default
+  inner edge: the ISCO is found for each broadcast element (before, an explicit
+  `r_in` was needed). An element without a well-defined inner edge raises an
+  error naming its parameter values.
 - `UnverifiedDataWarning` is now also emitted outside fits whenever registry
   values are used: `blackpy.lensing.strong_field_observables(dataset=...)`,
   `blackpy.plot.shadow(band=...)` and `blackpy.infer.inclination_prior`
@@ -17,6 +21,14 @@ All notable changes to this project are documented here. The format follows
   Open points stay in each dataset's `todo` and `open_questions`.
 
 ### Fixed
+- `StaticSpherical.from_sympy` and `StationaryAxisymmetric.from_sympy` work with
+  `erf`, `erfc`, `erfinv`, `erfcinv`, `erf2`, `gamma`, `beta`, `polygamma`
+  (`digamma`) and `Ei`. sympy's JAX printer bound several of them to the `math`
+  module (`ConcretizationTypeError` under `jit`) or left them undefined; they now
+  map to `jax.scipy.special`. Expressions with a function that has no JAX
+  implementation are refused when the metric is built, with a message.
+- README and documentation home page: the install-from-repository steps start
+  with `git clone` and `cd BlackPy`.
 - The tests accept registry files whose `verified_by_human` flag the owner has
   set to `true`; documentation snippets may list `UnverifiedDataWarning` and no
   longer emit it once their datasets are verified. The snippets no longer list
