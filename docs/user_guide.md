@@ -198,7 +198,22 @@ The special functions `erf`, `erfc`, `erfinv`, `erfcinv`, `erf2`, `gamma`,
 `beta`, `polygamma` (with `digamma`) and `Ei` are converted to their
 `jax.scipy.special` versions; an expression with any other function that has no
 JAX implementation (for example `besselj`) is refused when the metric is built.
-Define such a metric with JAX callables instead (next section).
+Define such a metric with JAX callables instead (next section). `erfcinv` uses
+`jax.scipy.special.erfcinv` where the installed JAX has it, and the equivalent
+\(-\mathrm{ndtri}(x/2)/\sqrt 2\) otherwise.
+
+**Declare the spin of a rotating metric.** The inference guards (the spin
+`DegeneracyWarning`, `diagnostics["spin_correlations"]`, per-source spins in
+fits of several shadow sources) need to know which parameter is the spin:
+the one with `Parameter(..., role="spin")`, reported by
+`metric.spin_parameter`. A parameter named `a` without a role gets
+`role="spin"` automatically, so `parameters={"a": 0.0, "beta": 0.0}` works.
+Under any other name declare it, e.g.
+`parameters=[bp.metric.Parameter("chi", 0.0, role="spin"), ...]`; if a fitted
+rotating metric has no spin parameter but its \(g_{t\phi}\) depends on a
+sampled parameter, the fit emits a `DegeneracyWarning` that names it. To keep
+a parameter `a` that is not the spin, give it another role
+(`role="deformation"`).
 
 ```python
 import sympy as sp
@@ -1349,7 +1364,7 @@ when you publish.
 | `PriorDominatedWarning` | the posterior of a metric parameter is indistinguishable from its prior (also in forecasts) | do not call the result a constraint; get more informative data or priors |
 | `ConvergenceWarning` | an emcee chain is shorter than 50 autocorrelation times | increase `nsteps` / `max_steps`, or use dynesty |
 | `SpinIgnoredWarning` | a static metric is fitted to a source with a published spin or a nodal QPO | use a rotating metric (`rotating_from_static(metric)`) |
-| `DegeneracyWarning` | the spin (or a plasma parameter) is strongly correlated with another metric parameter (\(\lvert\rho\rvert > 0.9\)) | report the correlation (`result.diagnostics["spin_correlations"]`, `["plasma_correlations"]`); the parameters are not separately constrained |
+| `DegeneracyWarning` | the spin (or a plasma parameter) is strongly correlated with another metric parameter (\(\lvert\rho\rvert > 0.9\)); also when a fitted rotating metric has no parameter with `role="spin"` although its \(g_{t\phi}\) depends on a sampled parameter (the spin guards cannot run) | report the correlation (`result.diagnostics["spin_correlations"]`, `["plasma_correlations"]`); the parameters are not separately constrained. Without a spin parameter: declare it with `Parameter(..., role="spin")` |
 | `IgnoredDataWarning` | part of a dataset cannot be used by the model (the low-frequency QPO with a static metric, or with `use_low_frequency=False`) | use a rotating metric if you want it fitted |
 | `CircularityDefinitionWarning` | a circularity bound is combined with a definition of \(\Delta C\) other than the one it was derived for | use the bound's definition (`dataset.circularity.definition`) |
 | `PoorFitWarning` | the posterior predictive p-value is below 0.05 (also attached to a Bayes factor whose favoured model fails) | the model does not describe the data: do not interpret its parameters or the Bayes factor |

@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import jax
@@ -166,9 +166,11 @@ class StationaryAxisymmetric(Metric):
         self._init_common(
             name,
             reference,
-            _parameters_from_signature(g_tt, n_coordinates=2)
-            if parameters is None
-            else _as_parameters(parameters),
+            _with_default_spin_role(
+                _parameters_from_signature(g_tt, n_coordinates=2)
+                if parameters is None
+                else _as_parameters(parameters)
+            ),
             r_range,
             reserved=("r", "theta"),
         )
@@ -329,11 +331,39 @@ class StationaryAxisymmetric(Metric):
 
     @property
     def spin_parameter(self) -> str | None:
-        """Name of the parameter with ``role == "spin"`` (None if there is none)."""
+        """Name of the parameter with ``role == "spin"`` (None if there is none).
+
+        A parameter named ``a`` without a role gets ``role="spin"`` when the
+        metric is built, unless another parameter already has it.
+        """
         for par in self.parameters:
             if par.role == "spin":
                 return par.name
         return None
+
+    def _rotation_parameters(self) -> tuple[str, ...]:
+        r"""Names of the parameters on which :math:`g_{t\phi}` depends.
+
+        Tested numerically with forward-mode autodiff at representative
+        parameter values and points ``(r, theta)``. A rotating metric whose
+        :attr:`spin_parameter` is ``None`` but which has rotation parameters
+        does not tell the inference guards which parameter is the spin.
+
+        Returns
+        -------
+        tuple of str
+            Empty for a metric with fixed (or no) rotation.
+        """
+        if not self.n_params:
+            return ()
+        r, theta = (jnp.asarray(x.ravel()) for x in self._check_points())
+
+        def gtphi(p):
+            return self._fns[1](r, theta, p)
+
+        jac = jax.vmap(jax.jacfwd(gtphi))(jnp.asarray(self._sample_parameters()))
+        varies = np.any(np.abs(np.asarray(jac)) > 0.0, axis=(0, 1))
+        return tuple(n for n, v in zip(self.param_names, varies, strict=True) if v)
 
     # ------------------------------------------------------------------ metric functions
 
@@ -607,3 +637,15 @@ def _separability_residual(metric, p, r, theta):
     sums = jnp.abs(mixed[:3]) * r / scale[:3]
     radial = jnp.abs(d_theta(r)[3]) / scale[3]
     return jnp.maximum(jnp.max(sums), radial)
+
+
+def _with_default_spin_role(parameters: tuple[Parameter, ...]) -> tuple[Parameter, ...]:
+    """Give a parameter named ``a`` without a role ``role="spin"``.
+
+    ``a`` is the conventional name of the spin of a rotating metric (Kerr,
+    Kerr-Newman, the Newman-Janis generators). Nothing changes if another
+    parameter already has the spin role or ``a`` has a different role.
+    """
+    if any(p.role == "spin" for p in parameters):
+        return parameters
+    return tuple(replace(p, role="spin") if p.name == "a" and not p.role else p for p in parameters)

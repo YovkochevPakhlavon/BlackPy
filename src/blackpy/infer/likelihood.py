@@ -49,6 +49,7 @@ from blackpy.data.registry import warn_if_unverified
 from blackpy.errors import (
     BlackPyError,
     CircularInferenceWarning,
+    DegeneracyWarning,
     IgnoredDataWarning,
     NodalPrecessionUnavailableError,
     NotAsymptoticallyFlatError,
@@ -719,6 +720,21 @@ def build_problem(
                 SpinIgnoredWarning,
                 stacklevel=3,
             )
+        if rotating and spin is None:
+            sampled = {base_of[n] for n, k in zip(names, kinds, strict=True) if k == "metric"}
+            unnamed_spin = [n for n in metric._rotation_parameters() if n in sampled]
+            if unnamed_spin:
+                warnings.warn(
+                    f"The rotating metric '{metric.name}' has no parameter with role='spin', "
+                    f"but its g_tphi depends on the sampled parameter(s) {unnamed_spin}. The "
+                    "spin guards cannot run: no DegeneracyWarning and no "
+                    "diagnostics['spin_correlations'] for the spin, and with several shadow "
+                    "sources the spin is not made per_source automatically. Declare the spin, "
+                    f"e.g. parameters=[Parameter('{unnamed_spin[0]}', 0.0, role='spin'), ...] "
+                    "(a parameter named 'a' gets this role automatically).",
+                    DegeneracyWarning,
+                    stacklevel=3,
+                )
         unverified = [d.id for d in datasets if not d.verified_by_human]
         if unverified:
             warnings.warn(

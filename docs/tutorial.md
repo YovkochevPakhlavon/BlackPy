@@ -44,7 +44,9 @@ interpreting any fit.
 
 `Parameter(..., role="deformation")` is optional. It tells the inference
 guards what the parameter means; a plain `parameters={"beta": 0.0}` works
-too.
+too. The one role the guards need is the spin of a rotating metric
+(`role="spin"`): `rotating_from_static` below sets it, a parameter named `a`
+gets it automatically, and any other spin name must declare it.
 
 ## Step 2. Make it rotate, and check what you got
 

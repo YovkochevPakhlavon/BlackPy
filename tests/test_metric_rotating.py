@@ -67,6 +67,37 @@ def test_constructor_errors():
         )
 
 
+def kerr_sympy(spin_name="a"):
+    r, theta, s = sp.symbols(f"r theta {spin_name}", real=True)
+    sigma = r**2 + s**2 * sp.cos(theta) ** 2
+    return (
+        -(1 - 2 * r / sigma),
+        -2 * s * r * sp.sin(theta) ** 2 / sigma,
+        (r**2 + s**2 + 2 * s**2 * r * sp.sin(theta) ** 2 / sigma) * sp.sin(theta) ** 2,
+        sigma / (r**2 - 2 * r + s**2),
+        sigma,
+    )
+
+
+def test_parameter_named_a_is_the_spin():
+    plain = StationaryAxisymmetric.from_sympy(*kerr_sympy(), parameters={"a": 0.0})
+    assert plain.spin_parameter == "a" and plain.parameters[0].role == "spin"
+    assert StationaryAxisymmetric.from_sympy(*kerr_sympy()).spin_parameter == "a"
+    assert StationaryAxisymmetric(*kerr_callables()).spin_parameter == "a"
+    # An explicit role is kept; an explicit spin elsewhere wins.
+    other = bp.metric.Parameter("a", 0.0, role="deformation")
+    assert StationaryAxisymmetric(*kerr_callables(), parameters=[other]).spin_parameter is None
+    chi = StationaryAxisymmetric.from_sympy(
+        *kerr_sympy("chi"), parameters=[bp.metric.Parameter("chi", 0.0, role="spin")]
+    )
+    assert chi.spin_parameter == "chi"
+    # Without a role and with another name there is no spin; the rotation is detected.
+    unnamed = StationaryAxisymmetric.from_sympy(*kerr_sympy("chi"), parameters={"chi": 0.0})
+    assert unnamed.spin_parameter is None and unnamed._rotation_parameters() == ("chi",)
+    static = bp.metric.ReissnerNordstrom().as_axisymmetric()
+    assert static.spin_parameter is None and static._rotation_parameters() == ()
+
+
 def test_from_sympy_special_functions_rotating():
     r, theta, ell = sp.symbols("r theta ell", positive=True)
     f = 1 - 2 * sp.erf(r / ell) / r

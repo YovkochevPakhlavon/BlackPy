@@ -29,6 +29,15 @@ All notable changes to this project are documented here. The format follows
   Open points stay in each dataset's `todo` and `open_questions`.
 
 ### Fixed
+- `import blackpy` failed with JAX releases that lack
+  `jax.scipy.special.erfcinv` (e.g. 0.10.x): `erfcinv` in `from_sympy` now falls
+  back to `-ndtri(x/2)/sqrt(2)` when JAX has no `erfcinv`.
+- A rotating metric built with a plain parameter `a` (e.g.
+  `StationaryAxisymmetric.from_sympy(..., parameters={"a": 0.0})`) had no spin
+  parameter, so the spin guards were silently off. A parameter named `a` without
+  a role now gets `role="spin"`, and a fit of a rotating metric without a spin
+  parameter whose `g_tphi` depends on a sampled parameter emits a
+  `DegeneracyWarning` saying how to declare it.
 - `StaticSpherical.from_sympy` and `StationaryAxisymmetric.from_sympy` work with
   `erf`, `erfc`, `erfinv`, `erfcinv`, `erf2`, `gamma`, `beta`, `polygamma`
   (`digamma`) and `Ei`. sympy's JAX printer bound several of them to the `math`

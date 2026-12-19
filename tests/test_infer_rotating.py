@@ -82,6 +82,32 @@ def test_simulated_triplet(kerr, rn):
         )
 
 
+def test_fit_warns_when_rotating_metric_has_no_spin_parameter(kerr):
+    r, theta, chi = sp.symbols("r theta chi", real=True)
+    sigma = r**2 + chi**2 * sp.cos(theta) ** 2
+    components = (
+        -(1 - 2 * r / sigma),
+        -2 * chi * r * sp.sin(theta) ** 2 / sigma,
+        (r**2 + chi**2 + 2 * chi**2 * r * sp.sin(theta) ** 2 / sigma) * sp.sin(theta) ** 2,
+        sigma / (r**2 - 2 * r + chi**2),
+        sigma,
+    )
+    data = kerr_triplet(kerr)
+    unnamed = StationaryAxisymmetric.from_sympy(*components, parameters={"chi": 0.0})
+    with pytest.warns(DegeneracyWarning, match=r"no parameter with role='spin'.*\['chi'\]"):
+        build_problem(unnamed, data, "RP", {"chi": Uniform(0, 0.99)})
+    # Declared spin (or a parameter named 'a'), or a fixed one: no warning.
+    declared = StationaryAxisymmetric.from_sympy(
+        *components, parameters=[bp.metric.Parameter("chi", 0.0, role="spin")]
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DegeneracyWarning)
+        problem = build_problem(declared, data, "RP", {"chi": Uniform(0, 0.99)})
+        assert problem.description["metric"]["spin_parameter"] == "chi"
+        build_problem(unnamed, data, "RP", fixed={"chi": 0.3})
+        build_problem(kerr, data, "RP", {"a": Uniform(0, 0.99)})
+
+
 def test_registry_triplets_carry_published_spin():
     """Schema only (no numerical value is tested): spin and published fit are documented."""
     for dataset_id in ("qpo/gro_j1655_40", "qpo/xte_j1859_226"):
