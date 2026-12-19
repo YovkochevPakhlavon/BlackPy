@@ -119,6 +119,34 @@ def test_from_sympy_special_functions_value_and_derivative(expr):
         assert np.isclose(derivative(lambda y: m.f_array(y, p))(x), exact_d, rtol=1e-11)
 
 
+def test_erfcinv_fallback_without_jax_erfcinv(monkeypatch):
+    """JAX releases without jax.scipy.special.erfcinv (e.g. 0.10.x) must still import."""
+    import importlib
+
+    import jax.scipy.special as jsp_special
+
+    import blackpy.metric._sympy_jax as sympy_jax
+
+    if hasattr(jsp_special, "erfcinv"):
+        monkeypatch.delattr(jsp_special, "erfcinv")
+    try:
+        reloaded = importlib.reload(sympy_jax)
+        assert reloaded._erfcinv is reloaded._erfcinv_from_ndtri
+        assert reloaded.JAX_SPECIAL_FUNCTIONS["erfcinv"] is reloaded._erfcinv_from_ndtri
+        r = sp.Symbol("r", positive=True)
+        fn = reloaded.lambdify_jax([r], sp.erfcinv(r / 4), label="f")
+        # sympy cannot evalf erfcinv: use erfcinv(z) = erfinv(1 - z) (sympy docs).
+        exact_expr = sp.erfinv(1 - r / 4)
+        for x in (1e-6, 0.7, 1.3, 2.9, 7.9):
+            exact = float(exact_expr.subs(r, sp.Rational(x)).evalf(30))
+            assert np.isclose(jax.jit(fn)(x), exact, rtol=1e-12)
+            d_exact = float(sp.diff(exact_expr, r).subs(r, sp.Rational(x)).evalf(30))
+            assert np.isclose(derivative(fn)(x), d_exact, rtol=1e-11)
+    finally:
+        monkeypatch.undo()
+        importlib.reload(sympy_jax)
+
+
 def test_from_sympy_refuses_functions_without_jax_implementation():
     r = sp.Symbol("r", positive=True)
     for bad in (sp.besselj(0, r), sp.loggamma(r)):

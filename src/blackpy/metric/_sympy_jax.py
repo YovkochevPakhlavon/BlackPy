@@ -14,7 +14,23 @@ import builtins
 import dis
 from collections.abc import Callable, Sequence
 
+import jax.numpy as jnp
 import jax.scipy.special as jsp_special
+
+
+def _erfcinv_from_ndtri(x):
+    """Inverse complementary error function for JAX versions without ``erfcinv``.
+
+    ``erfc(y) = 2 Phi(-sqrt(2) y)`` with ``Phi`` the standard normal CDF, so
+    ``erfcinv(x) = -ndtri(x / 2) / sqrt(2)``. Using ``ndtri`` (rather than
+    ``erfinv(1 - x)``) keeps full relative precision for small ``x``.
+    """
+    return -jsp_special.ndtri(0.5 * x) / jnp.sqrt(2.0)
+
+
+#: ``jax.scipy.special.erfcinv`` exists only in recent JAX releases (it is
+#: missing, e.g., in 0.10.x); older releases get the ``ndtri`` form above.
+_erfcinv = getattr(jsp_special, "erfcinv", _erfcinv_from_ndtri)
 
 
 def _erf2(x, y):
@@ -31,7 +47,7 @@ JAX_SPECIAL_FUNCTIONS: dict[str, Callable] = {
     "erf": jsp_special.erf,
     "erfc": jsp_special.erfc,
     "erfinv": jsp_special.erfinv,
-    "erfcinv": jsp_special.erfcinv,
+    "erfcinv": _erfcinv,
     "erf2": _erf2,
     "gamma": jsp_special.gamma,
     "beta": jsp_special.beta,
