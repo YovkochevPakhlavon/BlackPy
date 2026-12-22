@@ -184,6 +184,10 @@ safeguarded-Newton root finding, Gauss-Legendre quadrature.
   (`CircularInferenceWarning`);
 - joint fits of several shadow sources refuse to run until every sampled
   metric parameter is declared `shared` or `per_source`;
+- a sampled spin shared by several black holes only by default, or a
+  low-frequency QPO fitted as nodal precession with a QPO model outside the
+  relativistic precession family without an explicit `use_low_frequency`
+  (`ModelAssumptionWarning`);
 - Fisher forecasts near a prior boundary (`ForecastWarning`) or for
   prior-dominated parameters (`PriorDominatedWarning`).
 

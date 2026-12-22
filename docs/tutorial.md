@@ -2,7 +2,7 @@
 
 This page follows one example from start to finish. The complete script is
 `examples/08_tutorial_new_metric.py`; every output shown here was produced by
-it (BlackPy 0.3.0, about 40 seconds).
+it (BlackPy 1.0.0rc1, under a minute).
 
 Units: \(G = c = 1\), lengths in units of the black hole mass \(M\).
 

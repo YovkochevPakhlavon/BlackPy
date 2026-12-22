@@ -421,3 +421,17 @@ status sections of the v0.2 and v0.3 sessions were replaced by this one.
     says how many there are (fixed-size output for `vmap`). For rotating
     metrics the checks read `g^rr` at `r (1 +- 1e-5)` because `1/g_rr` is a
     ratio of rounding-level numbers at a double root.
+59. **Findings of a first full use of the package** (2026-12-22, for a rotating
+    metric that has `erfc` in `f`). (a) The ER/WD/TD triplet fit
+    keeps the nodal assignment of the low-frequency QPO, because the source
+    of the model table makes it for every model; it is announced
+    (`ModelAssumptionWarning`) instead of changed. (b) A spin shared by several
+    QPO sources is announced, not refused as for several shadow sources, so
+    that existing scripts keep running. (c) `radius_above_isco` is off by
+    default: turning it on would change every published evidence of 1.0.0rc1.
+    It adds `-ln P(r > r_isco)` to the log-likelihood instead of changing the
+    prior classes, which are one-dimensional by construction. (d) Array calls
+    return NaN where a disk has no unique inner edge (the general rule for
+    vectorised functions); scalar calls explain. (e) Energy conditions below
+    the round-off tolerance keep counting as satisfied (vacuum must pass),
+    but the summary says where nothing was tested.

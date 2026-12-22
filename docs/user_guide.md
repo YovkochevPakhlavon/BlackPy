@@ -215,9 +215,37 @@ sampled parameter, the fit emits a `DegeneracyWarning` that names it. To keep
 a parameter `a` that is not the spin, give it another role
 (`role="deformation"`).
 
+**Declare the allowed range of a parameter.** With `parameters={"vc": 0.0}`
+every real value is accepted, and a value for which the metric is not real
+(\(\sqrt{v_c}\) with \(v_c < 0\)) gives NaN without a message. With
+`Parameter(name, default, bounds=(low, high), latex=...)` such a value is an
+error (the bounds are inclusive; use `math.inf` for an open side), and plots
+and tables use the LaTeX symbol:
+
 ```python
 import sympy as sp
 
+r, v2, vc = sp.symbols("r v2 vc", real=True)
+bounded = bp.StaticSpherical.from_sympy(
+    1 - 2 / r + v2 * sp.exp(-sp.sqrt(vc) * r) / r**2,
+    parameters=[
+        bp.metric.Parameter("v2", 0.0, latex="v_2"),
+        bp.metric.Parameter("vc", 0.0, bounds=(0.0, math.inf), latex="v_c"),
+    ],
+)
+try:
+    bp.orbits.isco(bounded, v2=0.5, vc=-0.1)
+except ValueError as error:
+    print(error)
+```
+
+```text title="Output"
+Parameter 'vc' of metric 'custom' must lie in [0.0, inf]; got values in [-0.1, -0.1].
+```
+
+A metric from an expression:
+
+```python
 r, beta = sp.symbols("r beta", real=True)
 custom = bp.StaticSpherical.from_sympy(
     1 - 2 / r + beta / r**2, parameters={"beta": 0.0}, name="custom"
@@ -263,6 +291,36 @@ of the Newman–Janis algorithm and adds a spin parameter `a`. The result is
 of the new metric is whatever it is. Check it with
 `bp.geometry.effective_source` before you call the metric a solution of a
 theory (theory section [13](theory.md#13-geometry-of-rotating-metrics)).
+
+**Is this the metric of my paper?** For a seed with \(g = f\) and
+\(h = r^2\) the result is the usual Kerr-like form
+
+\[ ds^2 = -\left(1 - \frac{2\tilde f}{\Sigma}\right)dt^2 + \frac{\Sigma}{\Delta}dr^2 - \frac{4a\tilde f\sin^2\theta}{\Sigma}dt\,d\phi + \Sigma\,d\theta^2 + \frac{(r^2 + a^2)^2 - a^2\Delta\sin^2\theta}{\Sigma}\sin^2\theta\,d\phi^2, \]
+
+with \(\Sigma = r^2 + a^2\cos^2\theta\), \(\Delta = r^2 f(r) + a^2\) and
+\(2\tilde f = r^2(1 - f)\). So a metric given by
+\(\Delta = r^2 - 2Mr + a^2 + v(r)\) in this form is
+`rotating_from_static` applied to \(f = 1 - 2/r + v(r)/r^2\); there is no
+need to type the five components. For \(g \ne f\) or \(h \ne r^2\) see the
+docstring (the conformal factor is then a choice).
+
+The components are methods, `g_tt`, `g_tphi`, `g_phiphi`, `g_rr`, `g_thth`,
+called as `metric.g_rr(r, theta, **params)` and vectorised over `r`, `theta`
+and the parameters (a static metric has `f`, `g`, `h`, called as
+`metric.f(r, **params)`). For example \(\Delta = \Sigma/g_{rr}\), whose roots
+are the horizons:
+
+```python
+rotating_rn = bp.metric.rotating_from_static(rn)  # v(r) = Q^2: Kerr-Newman
+radius, spin = np.array([1.0, 2.0, 3.0]), 0.6
+sigma = radius**2 + spin**2 * math.cos(1.0) ** 2
+delta = sigma / rotating_rn.g_rr(radius, 1.0, a=spin, Q=0.5)
+print(np.round(np.asarray(delta), 10), radius**2 - 2 * radius + spin**2 + 0.5**2)
+```
+
+```text title="Output"
+[-0.39  0.61  3.61] [-0.39  0.61  3.61]
+```
 
 ```python
 rotating_hayward = bp.metric.rotating_from_static(bp.metric.Hayward())
@@ -422,7 +480,8 @@ automatic differentiation (units: \(M^{-4}\), \(M^{-2}\), \(M^{-2}\)).
 with \(G^\mu{}_\nu = 8\pi T^\mu{}_\nu\), \(\rho = -T^t{}_t\),
 \(p_r = T^r{}_r\), \(p_t = T^\theta{}_\theta\) (static metrics). The
 `*_symbolic` versions return sympy expressions for symbolic metrics (a time
-limit applies; see the FAQ).
+limit applies to rotating metrics; see the FAQ), in a compact form also when
+`f` contains special functions that cancel in the source.
 
 ```python
 print(round(float(bp.geometry.kretschmann(bp.metric.Schwarzschild(), 3.0)), 8), round(48 / 3**6, 8))
@@ -442,9 +501,21 @@ print(bp.geometry.kretschmann_symbolic(rn))
 computes \(T^\mu{}_\nu\) on a grid outside the horizon, classifies it
 (vacuum, perfect fluid, anisotropic fluid, neither) in an orthonormal frame,
 and checks the energy conditions; `classify_stress_energy` is the
-classification of one tensor. `energy_conditions(metric, **params) ->
+classification of one tensor. `theta` must stay off the rotation axis, where
+the coordinates are singular (\(g_{\phi\phi} = 0\)): points at
+\(\theta = 0, \pi\) are NaN, classified as `"undefined"` and reported with a
+warning; use \(\theta \in [10^{-3}, \pi - 10^{-3}]\) (`kretschmann` and
+the other point-wise functions have the same limit). `energy_conditions(metric, **params) ->
 EnergyConditionResult` does the same for static metrics, with
 `satisfied` (null, weak, strong, dominant) and `summary()`.
+
+A source smaller than the numerical tolerance (`rtol`) cannot be told from
+vacuum, so its energy conditions cannot be tested. This happens at large
+\(r\) when the source falls off quickly, e.g. like \(e^{-r^2}\). The summary
+then ends with a line `NOT TESTED for r in ...`
+(`EnergyConditionResult.below_tolerance`; the kind `"vacuum"` in
+`SourceResult.kinds`): do not read "VIOLATED for r in [1.9, 17.9]" as "satisfied
+beyond 17.9", but use the symbolic source to decide what happens there.
 
 ```python
 print(bp.geometry.energy_conditions(bp.metric.Hayward(), l=0.5).summary())
@@ -810,7 +881,9 @@ deflection_angle is implemented for static, spherically symmetric metrics only. 
 
 Novikov–Thorne thin disks: `inner_edge(metric, **params)` (the ISCO, or an
 explicit `r_in`), `radiative_efficiency(metric, **params)` (\(1 - E_{\rm ISCO}\);
-the parameters may be arrays, with one ISCO found per element),
+the parameters may be arrays: the ISCO is then found for the whole array in one
+compiled call, with NaN where the inner edge is not defined; a scalar call
+raises an error that says why),
 `page_thorne_flux(metric, r=None, *, n=96, **params) -> DiskProfile(r, flux, temperature, r_in, r_max, flux_max, efficiency)`
 (flux per unit accretion rate in units \(G = c = M = 1\), temperature
 normalised to its maximum). Predictions only: comparing with spectra needs ray
@@ -1032,7 +1105,9 @@ True evidence ratio
 `result.save(path)` writes one `.npz` file (no pickle) with the samples, the
 priors, the configuration, dataset versions and file hashes, package
 versions, sampler settings and seed (`"bundle_format": 1`);
-`FitResult.load(path)` reads it, including bundles written before 1.0.
+`FitResult.load(path)` reads it, including bundles written before 1.0. `.npz` is
+appended to a name without it, decimals included (`"scan_0.005"` gives
+`scan_0.005.npz`).
 
 ```python
 path = result.save("rn_fit")
@@ -1084,6 +1159,63 @@ print(
 ```text title="Output (registry data)"
 0.286 5.3
 ```
+
+**Other QPO models and the low-frequency QPO.** Reading the low-frequency QPO
+as nodal precession is part of the relativistic precession model. Stuchlík &
+Kološ (2016, Table 1) make the same assignment for all eleven models, and
+BlackPy follows them, but for ER, WD and TD it is an additional assumption: the
+result tests the twin-peak model *plus* nodal precession. A fit of a triplet
+with such a model therefore emits a `ModelAssumptionWarning` until you choose:
+`use_low_frequency=False` fits the twin peaks alone, `use_low_frequency=True`
+confirms the assignment.
+
+**Several QPO sources: one spin each.** Metric parameters are shared by all
+sources unless they are listed in `per_source`. Two black holes have two
+spins, so a joint fit normally needs `per_source=["a"]` (parameters
+`a_<source>`); a spin that is shared only by default emits a
+`ModelAssumptionWarning`, and `shared=["a"]` confirms that one value is meant.
+
+```python
+# warns: IgnoredDataWarning
+two_sources = [
+    simulate_qpo_dataset(
+        kerr, "RP", name=name, mass=mass, r=6.0, sigma_nu=1.0, mass_sigma=0.3, sigma_low=0.1, a=spin
+    )
+    for name, mass, spin in (("src_a", 6.0, 0.3), ("src_b", 9.0, 0.6))
+]
+resonance = Fit(
+    kerr,
+    two_sources,
+    qpo_model="ER",
+    priors={"a": Uniform(0.0, 0.998), "r": Uniform(2.0, 20.0)},
+    per_source=["a"],
+    use_low_frequency=False,
+    radius_above_isco=True,
+)
+print(resonance.param_names)
+```
+
+```text title="Output"
+['a_src_a', 'a_src_b', 'M_src_a', 'r_src_a', 'M_src_b', 'r_src_b']
+```
+
+**Radius prior and evidences.** Orbits inside the ISCO have zero likelihood.
+With the default prior \(\pi(r)\) on a fixed range the prior probability below
+the ISCO is simply lost, so \(\ln Z\) contains a factor
+\(P(r > r_{\rm ISCO})\) that depends on the metric, its parameters and the
+orbit direction. `radius_above_isco=True` normalises the radius prior above
+the ISCO for every parameter value, \(r \sim U(r_{\rm ISCO}, r_{\max})\) for a
+uniform prior. Use it when you compare evidences of different metrics, and
+state which prior was used (theory section [11](theory.md#11-statistics)).
+
+**How many steps?** The autocorrelation time \(\tau\) grows with the number of
+parameters and with their correlations, and a chain needs more than
+\(50\,\tau\) steps. Set `nsteps` to a block of a few thousand and `max_steps`
+generously: sampling stops as soon as the chain has converged. As a guide,
+3 to 5 parameters usually converge within 20 000 steps; a joint fit with 8
+parameters needed about 30 000 to 60 000 (\(\tau \approx 600\)). The
+`ConvergenceWarning` gives an estimate for your chain; for many correlated
+parameters try `sampler="dynesty"`.
 
 ### Shadow data, inclination, several sources
 
@@ -1207,12 +1339,19 @@ import matplotlib.pyplot as plt
 
 ### Profiles: an observable against a metric parameter
 
-`profile(model, quantity, *, ax=None, r=None, mass=None, labels=None, **param_grid)`
+`profile(model, quantity, *, ax=None, r=None, mass=None, labels=None, line_kwargs=None, black_holes_only=False, **param_grid)`
 sweeps exactly one array-valued parameter. `quantity` is one of `QUANTITIES`
 or a callable `fn(metric, **params) -> array`. The frequencies (`nu_phi`,
-`nu_r`, `nu_theta`) need `r=` (units of \(M\)) and are in hertz if `mass=`
+`nu_r`, `nu_theta`, and `nu_nodal` for rotating metrics) need `r=` (units of \(M\)) and are in hertz if `mass=`
 (solar masses) is given, otherwise in units of \(1/M\). Several metrics:
 `profile([(metric1, {"Q": grid}), (metric2, {"q": grid})], quantity)`.
+
+- Keywords are metric parameters, so line styles go into `line_kwargs`: one
+  dict for all curves, or one per curve.
+- An ISCO also exists for many horizonless configurations and is drawn like any
+  other; `black_holes_only=True` leaves a gap where there is no event horizon.
+- `direction="retrograde"` can be added for the orbital quantities.
+- Use grids of the same length: every new length is compiled again.
 
 ```python
 print(list(bp.plot.QUANTITIES))
@@ -1231,10 +1370,36 @@ fig.savefig("profiles.png", dpi=90)
 ```
 
 ```text title="Output"
-['event_horizon', 'isco', 'marginally_bound', 'photon_sphere', 'b_c', 'shadow_radius', 'nu_phi', 'nu_r', 'nu_theta', 'nu_phi_isco']
+['event_horizon', 'isco', 'marginally_bound', 'photon_sphere', 'b_c', 'shadow_radius', 'nu_phi', 'nu_r', 'nu_theta', 'nu_phi_isco', 'nu_nodal', 'energy_isco', 'angular_momentum_isco']
 ```
 
 ![ISCO, shadow radius and ISCO frequency against a metric parameter](images/profiles.png)
+
+### Radial profiles: an orbital quantity against the radius
+
+`radial_profile(model, quantity, r, *, ax=None, mass=None, direction="prograde", labels=None, line_kwargs=None, **params)`
+draws `nu_phi`, `nu_r`, `nu_theta`, `nu_nodal`, `energy`, `angular_momentum` or a
+callable `fn(metric, r, **params)` against the radius (units of \(M\)); one
+metric parameter may be a sequence, or give a list of `(metric, params)` pairs.
+
+```python
+radii = np.linspace(1.5, 15.0, 300)
+fig, axes = plt.subplots(1, 2, figsize=(9, 3.4))
+bp.plot.radial_profile(kerr, "nu_r", radii, a=[0.0, 0.5, 0.9], mass=10.0, ax=axes[0])
+bp.plot.radial_profile(
+    [(kerr, {"a": 0.5}, "Kerr"), (kerr_newman, {"a": 0.5, "Q": 0.5}, "Kerr-Newman")],
+    "nu_nodal",
+    radii,
+    mass=10.0,
+    line_kwargs=[{"color": "k"}, {"color": "C3", "linestyle": "--"}],
+    ax=axes[1],
+)
+axes[1].set_yscale("log")
+fig.tight_layout()
+fig.savefig("radial_profiles.png", dpi=90)
+```
+
+![Radial epicyclic and nodal precession frequency against the radius](images/radial_profiles.png)
 
 ### Shadow contours
 
@@ -1258,9 +1423,12 @@ fig.savefig("shadows.png", dpi=90)
 
 ### Corner plots, residuals and LaTeX tables
 
-`corner(result, *, truths=None, parameters=None, **kwargs)` draws the
-posterior of a `FitResult` with the `corner` package (LaTeX labels, 68%
-and 95% contours). `residuals(result, *, n=2000, seed=0, ax=None)` shows each
+`corner(result, *, truths=None, parameters=None, labels=None, colors=None, **kwargs)`
+draws the posterior of a `FitResult` with the `corner` package (LaTeX labels,
+median and 68% interval as titles). A list of results is drawn on top of each
+other with common axis ranges, normalised histograms and a legend:
+`corner([result1, result2], labels=["pair", "triplet"], parameters=[...])`.
+`residuals(result, *, n=2000, seed=0, ax=None)` shows each
 datum with its error bar, the best fit and the posterior predictive range,
 as pulls. `latex_table(results, *, level=0.68, caption=None)` returns a
 LaTeX `table` environment for one result or a dict of results.
@@ -1285,6 +1453,19 @@ print(table.splitlines()[0], "...", len(table.splitlines()), "lines")
 ![Corner plot of the synthetic Reissner-Nordström fit](images/corner.png)
 
 ![Residuals and posterior predictive ranges](images/residuals.png)
+
+Two results on one figure, here the emcee and the dynesty fit of the same data:
+
+```python
+figure = bp.plot.corner(
+    [result, nested_result],
+    labels=["emcee", "dynesty"],
+    parameters=["Q", "M_src_a", "r_src_a"],
+)
+figure.savefig("corner_two.png", dpi=70)
+```
+
+![The emcee and dynesty posteriors on one corner plot](images/corner_two.png)
 
 ### Predictions: deflection angles, disk profiles, forecast ellipses
 
@@ -1362,14 +1543,15 @@ when you publish.
 | `UnverifiedDataWarning` | a fit, a forecast, `strong_field_observables(dataset=...)`, `plot.shadow(band=...)` or `inclination_prior` uses a dataset with `verified_by_human: false` (none of the shipped datasets, since they were checked; your own files can be) | check the values against the papers before publishing (the registry records where each one is printed) |
 | `CircularInferenceWarning` | a mass prior is not independent of the data it is combined with: a QPO mass derived from QPO modelling, or a shadow mass derived from the same image (`shadow_mass_prior="eht_ring"`) | pass an independent prior (`priors={"M_<source>": ...}`, `shadow_mass_prior=` another key) or drop the source |
 | `PriorDominatedWarning` | the posterior of a metric parameter is indistinguishable from its prior (also in forecasts) | do not call the result a constraint; get more informative data or priors |
-| `ConvergenceWarning` | an emcee chain is shorter than 50 autocorrelation times | increase `nsteps` / `max_steps`, or use dynesty |
+| `ConvergenceWarning` | an emcee chain is shorter than 50 autocorrelation times | set `max_steps` to the number of steps in the message or more, or use dynesty |
 | `SpinIgnoredWarning` | a static metric is fitted to a source with a published spin or a nodal QPO | use a rotating metric (`rotating_from_static(metric)`) |
 | `DegeneracyWarning` | the spin (or a plasma parameter) is strongly correlated with another metric parameter (\(\lvert\rho\rvert > 0.9\)); also when a fitted rotating metric has no parameter with `role="spin"` although its \(g_{t\phi}\) depends on a sampled parameter (the spin guards cannot run) | report the correlation (`result.diagnostics["spin_correlations"]`, `["plasma_correlations"]`); the parameters are not separately constrained. Without a spin parameter: declare it with `Parameter(..., role="spin")` |
 | `IgnoredDataWarning` | part of a dataset cannot be used by the model (the low-frequency QPO with a static metric, or with `use_low_frequency=False`) | use a rotating metric if you want it fitted |
+| `ModelAssumptionWarning` | a fit rests on an assumption that was not stated: one sampled spin for several black holes by default, or a low-frequency QPO read as nodal precession with a QPO model other than RP, RP1, RP2 | choose explicitly: `per_source=["a"]` or `shared=["a"]`; `use_low_frequency=False` or `True` |
 | `CircularityDefinitionWarning` | a circularity bound is combined with a definition of \(\Delta C\) other than the one it was derived for | use the bound's definition (`dataset.circularity.definition`) |
 | `PoorFitWarning` | the posterior predictive p-value is below 0.05 (also attached to a Bayes factor whose favoured model fails) | the model does not describe the data: do not interpret its parameters or the Bayes factor |
 | `ForecastWarning` | a Fisher forecast's fiducial point is within one forecast sigma of a prior boundary | run a sampler; the Gaussian approximation does not hold there |
-| `BlackPyWarning` | base class of all of the above; also emitted directly by the Savage–Dickey estimate when the null value lies on a prior boundary (reflected density estimate) or below the resolution of the samples (lower limit) | read the notes of the `BayesFactor`; use dynesty (`method="evidence"`) for a direct evidence ratio |
+| `BlackPyWarning` | base class of all of the above; also emitted directly by the Savage–Dickey estimate when the null value lies on a prior boundary (reflected density estimate) or below the resolution of the samples (lower limit), and by `effective_source` for grid points on the rotation axis | read the notes of the `BayesFactor`; use dynesty (`method="evidence"`) for a direct evidence ratio. Rotation axis: use `theta` between 1e-3 and pi − 1e-3 |
 | `DeprecationWarning` (Python's) | a name deprecated since 1.0 is used (`inclination` for `inclination_deg`, `blackpy.light.deflection_angle`, `blackpy.light.future.*`, `blackpy.metric.future.rezzolla_zhidenko` / `konoplya_rezzolla_zhidenko`) | use the name given in the message; the old one is removed in 2.0 |
 
 The Savage–Dickey ratio at a prior boundary is reported with a warning and
@@ -1425,7 +1607,7 @@ are the metric (and plasma) parameters in the metric's own units.
 | `infer.Isotropic`, `inclination_prior` | `low`, `high` [deg] | a prior in [deg] |
 | `infer.simulate_qpo_dataset` | `mass` [M☉], `r` [M], `sigma_nu`, `sigma_low` [Hz], `mass_sigma` [M☉] | a dataset in Hz |
 | `infer.simulate_shadow_dataset` | `sigma` [M], `inclination_deg` [deg] | a dataset in \(r_{\rm sh}/M\) |
-| `plot.profile` | `r` [M], `mass` [M☉] | axes |
+| `plot.profile`, `radial_profile` | `r` [M], `mass` [M☉] | axes |
 | `plot.shadow` | `inclination` [rad], `r_obs` [M] | axes |
 | `constants.omega_to_hz`, `hz_to_omega`, `gravitational_radius_m` | `omega` [1/M], `nu_hz` [Hz], `mass_msun` [M☉] | [Hz], [1/M], [m] |
 

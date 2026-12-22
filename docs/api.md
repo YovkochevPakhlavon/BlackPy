@@ -239,6 +239,7 @@ Profile plots, shadow contours, corner and residual plots, LaTeX tables, deflect
 ::: blackpy.plot.posterior.corner
 ::: blackpy.plot.posterior.latex_table
 ::: blackpy.plot.profiles.profile
+::: blackpy.plot.profiles.radial_profile
 ::: blackpy.plot.posterior.residuals
 ::: blackpy.plot.shadows.shadow
 ::: blackpy.plot.predictions.deflection
@@ -277,6 +278,7 @@ Every exception and warning class. What triggers each one and what to do about i
 ::: blackpy.errors.DegeneracyWarning
 ::: blackpy.errors.ForecastWarning
 ::: blackpy.errors.IgnoredDataWarning
+::: blackpy.errors.ModelAssumptionWarning
 ::: blackpy.errors.NodalPrecessionUnavailableError
 ::: blackpy.errors.NotAsymptoticallyFlatError
 ::: blackpy.errors.NotSeparableError

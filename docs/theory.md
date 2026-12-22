@@ -457,6 +457,27 @@ shadow term is Gaussian in \(r_{\rm sh}/M\) (mean \(3\sqrt3(1 + \delta)\),
 standard deviation \(3\sqrt3\,\sigma_\delta\)) or a top-hat on the published
 interval. The joint log-likelihood is the sum over datasets.
 
+**Radius prior above the ISCO.** The likelihood of a QPO source is zero for
+\(r < r_{\rm ISCO}(\theta)\), with \(\theta\) the metric parameters. With a prior
+\(\pi(r)\) that does not know about the ISCO the evidence is
+
+\[ Z = \int d\theta\,\pi(\theta) \int_{r_{\rm ISCO}(\theta)} dr\,\pi(r)\,\mathcal{L}(\theta, r), \]
+
+and the inner prior integrates to
+\(S(\theta) = P(r > r_{\rm ISCO}(\theta)) < 1\); for \(r \sim U(r_1, r_2)\),
+\(S = (r_2 - r_{\rm ISCO})/(r_2 - r_1)\). This factor differs between metrics
+and orbit directions. With `radius_above_isco=True` the conditional prior
+
+\[ \pi(r \mid \theta) = \frac{\pi(r)}{S(\theta)}, \qquad r > r_{\rm ISCO}(\theta), \]
+
+is used instead (**derived**: it is the normalised restriction of \(\pi\); for
+a uniform prior it is \(U(r_{\rm ISCO}, r_2)\)). It is implemented by adding
+\(-\ln S(\theta)\) to the log-likelihood, which leaves \(\pi(\theta)\) as the
+marginal prior of the metric parameters, so the Savage–Dickey ratio below
+stays valid. Where \(S = 0\) (no radius of the prior range lies outside the
+ISCO) the likelihood is zero; where there is no ISCO, \(S = 1\). The
+\(\chi^2\) and the predictive checks do not contain the term.
+
 **Convergence (emcee).** The integrated autocorrelation time \(\tau\) is
 estimated by emcee; a chain counts as converged if its length exceeds
 \(50\,\tau_{\max}\). Burn-in is \(5\,\tau_{\max}\) and thinning
@@ -949,7 +970,16 @@ consistent with "the radius ranges from ∼4.8 to ∼5.2 \(GM/c^2\)" and the
 **Triplet likelihood.** For a rotating metric and a QPO triplet a third
 split-normal term is added for the low-frequency QPO, with model value
 \(|\nu_\phi - \nu_\theta|\) at the same radius. With the RP model this is the
-relativistic-precession-model likelihood.
+relativistic-precession-model likelihood. With the other models it is the
+assignment of Stuchlík & Kološ (2016), Table 1 (section 8), an assumption in
+addition to the twin-peak model (the original papers of those models were not
+accessed, so whether their authors intend it is *not checked against a source*);
+the fit says so with a `ModelAssumptionWarning` unless `use_low_frequency` is
+given explicitly.
+
+**One spin per black hole.** A joint fit of several sources in which the
+sampled spin is shared only by default raises a `ModelAssumptionWarning`; the
+spin should be per source unless a common value is meant.
 
 **Spin bounds.** The likelihood is zero outside the metric's declared black
 hole domain and where no event horizon exists, so the allowed spin range

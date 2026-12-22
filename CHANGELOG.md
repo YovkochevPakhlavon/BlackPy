@@ -13,12 +13,35 @@ All notable changes to this project are documented here. The format follows
   `kind="black_hole"` (extremal Reissner–Nordström, Kerr, Kerr–Newman) or
   `kind="nariai"` (Nariai limit of Schwarzschild–de Sitter); rotating results
   report whether the double root is theta-independent. Theory section 2.1.
+- `blackpy.plot.radial_profile`: frequencies, energy, angular momentum or any
+  callable against the radius.
+- `blackpy.plot.profile`: `line_kwargs=` (line styles), `black_holes_only=True`
+  (gap where there is no event horizon) and the quantities `nu_nodal`,
+  `energy_isco`, `angular_momentum_isco`.
+- `blackpy.plot.corner` draws several results on one figure
+  (`corner([res1, res2], labels=[...], colors=[...])`).
+- `radius_above_isco=True` in `Fit` / `build_problem`: the radius prior of QPO
+  sources is normalised above the ISCO, so that evidences of different metrics
+  are comparable. Theory section 11.
+- `blackpy.errors.ModelAssumptionWarning`: emitted when one sampled spin is
+  shared by several black holes only by default, and when the low-frequency QPO
+  is fitted as nodal precession with a QPO model other than RP, RP1, RP2 without
+  an explicit `use_low_frequency`. The fits themselves are unchanged.
+- User guide: Kerr-like metrics given by their Delta(r), parameter bounds,
+  metric components as functions, number of MCMC steps.
 
 ### Changed
 - `blackpy.disk.radiative_efficiency` accepts array parameters with the default
-  inner edge: the ISCO is found for each broadcast element (before, an explicit
-  `r_in` was needed). An element without a well-defined inner edge raises an
-  error naming its parameter values.
+  inner edge (before, an explicit `r_in` was needed). The ISCO is found for the
+  whole array in one compiled call; an element without a well-defined inner edge
+  is NaN. Scalar calls still raise an error that says why.
+- The symbolic curvature of static metrics is derived once for general `f, g, h`
+  and then evaluated: about a second instead of minutes, and with a short result,
+  when `f` contains special functions such as `erfc`.
+- `energy_conditions(...).summary()` and `effective_source(...).summary()` say
+  where the source is below the numerical tolerance and the conditions were
+  therefore not tested (`EnergyConditionResult.below_tolerance`).
+- `ConvergenceWarning` estimates the number of steps needed.
 - `UnverifiedDataWarning` is now also emitted outside fits whenever registry
   values are used: `blackpy.lensing.strong_field_observables(dataset=...)`,
   `blackpy.plot.shadow(band=...)` and `blackpy.infer.inclination_prior`
@@ -29,6 +52,13 @@ All notable changes to this project are documented here. The format follows
   Open points stay in each dataset's `todo` and `open_questions`.
 
 ### Fixed
+- `FitResult.save("scan_0.005")` wrote `scan_0.npz` (the decimals were taken for a
+  suffix), so results of a scan overwrote each other; it now writes
+  `scan_0.005.npz`.
+- `effective_source` on the rotation axis (`theta = 0, pi`), where the
+  coordinates are singular, returned NaN or round-off and counted the points as
+  violations of every energy condition. They are now NaN, classified as
+  `"undefined"`, left out of the summary and reported with a warning.
 - `import blackpy` failed with JAX releases that lack
   `jax.scipy.special.erfcinv` (e.g. 0.10.x): `erfcinv` in `from_sympy` now falls
   back to `-ndtri(x/2)/sqrt(2)` when JAX has no `erfcinv`.
