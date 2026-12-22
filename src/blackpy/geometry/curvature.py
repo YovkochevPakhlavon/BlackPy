@@ -48,7 +48,7 @@ import jax
 from blackpy._numerics import derivative
 from blackpy.errors import SymbolicTimeoutError
 from blackpy.geometry import axisymmetric as _axi
-from blackpy.geometry.symbolic import axisymmetric_tensors, line_element_tensors
+from blackpy.geometry.symbolic import axisymmetric_tensors, compact, static_tensors
 
 #: Default time limit (seconds) of the full 4D symbolic computation for rotating metrics.
 SYMBOLIC_TIMEOUT = 120.0
@@ -221,7 +221,7 @@ def _symbolic_tensors(metric, timeout: float | None = SYMBOLIC_TIMEOUT) -> dict:
                     "(or timeout=None for no limit)."
                 ) from None
         else:
-            cache["tensors"] = line_element_tensors(s.f, s.g, s.h, s.r)
+            cache["tensors"] = static_tensors(s.f, s.g, s.h, s.r)
     return cache["tensors"]
 
 
@@ -270,9 +270,9 @@ def stress_energy_symbolic(metric, timeout: float | None = SYMBOLIC_TIMEOUT):
     if metric.is_rotating_class:
         return einstein / (8 * sp.pi)
     return {
-        "rho": sp.simplify(-einstein[0, 0] / (8 * sp.pi)),
-        "p_r": sp.simplify(einstein[1, 1] / (8 * sp.pi)),
-        "p_t": sp.simplify(einstein[2, 2] / (8 * sp.pi)),
+        "rho": compact(-einstein[0, 0] / (8 * sp.pi)),
+        "p_r": compact(einstein[1, 1] / (8 * sp.pi)),
+        "p_t": compact(einstein[2, 2] / (8 * sp.pi)),
     }
 
 

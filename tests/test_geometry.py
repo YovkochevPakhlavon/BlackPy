@@ -278,3 +278,47 @@ def test_extremal_parameter_refusals(rn):
         geo.extremal_parameter(rn, "Q", bracket=(2.0, 0.0))
     with pytest.raises(ValueError, match="leaves the bounds"):
         geo.extremal_parameter(rn, "Q", bracket=(-1.0, 2.0))
+
+
+def test_symbolic_source_with_special_functions_is_short_and_exact():
+    """f contains erfc, whose contributions cancel in the source (minutes before 1.0.0)."""
+    r, v2, vc = sp.symbols("r v2 vc", real=True)
+    f = (
+        1
+        - 2 / r
+        + v2
+        * (
+            sp.exp(-vc * r**2 / 2) / r**2
+            - sp.sqrt(sp.pi * vc / 2) * sp.erfc(r * sp.sqrt(vc / 2)) / r
+        )
+    )
+    metric = bp.StaticSpherical.from_sympy(f, parameters={"v2": 0.0, "vc": 0.0})
+    source = geo.stress_energy_symbolic(metric)
+    rho = v2 * sp.exp(-vc * r**2 / 2) / (8 * sp.pi * r**4)
+    assert sp.simplify(source["rho"] - rho) == 0 and source["rho"].count_ops() < 20
+    assert sp.simplify(source["p_r"] + rho) == 0
+    assert sp.simplify(source["p_t"] - rho * (1 + vc * r**2 / 2)) == 0
+    numeric = geo.stress_energy(metric, 3.0, v2=0.5, vc=0.1)
+    values = {metric.symbolic.r: 3.0, v2: 0.5, vc: 0.1}
+    for key, value in zip(("rho", "p_r", "p_t"), numeric, strict=True):
+        assert float(source[key].subs(values)) == pytest.approx(float(value), rel=1e-10)
+    # DEC is violated at every radius (p_t > rho), but the source falls off as exp(-r^2):
+    # the report must say where round-off hides it instead of implying that DEC holds.
+    ec = geo.energy_conditions(metric, v2=0.5, vc=0.1)
+    outer = ec.r > 25.0
+    assert ec.below_tolerance[outer].all() and not ec.below_tolerance[ec.r < 15.0].any()
+    assert not ec.holds("DEC") and "NOT TESTED for r in" in ec.summary()
+    rotating = geo.effective_source(
+        bp.metric.rotating_from_static(metric), theta=[1.0], a=0.3, v2=0.5, vc=0.1
+    )
+    assert rotating.fraction("vacuum") > 0.0 and "NOT TESTED at" in rotating.summary()
+
+
+def test_static_symbolic_tensors_agree_with_the_direct_computation(rn, bardeen):
+    for metric in (rn, bardeen):
+        s = metric.symbolic
+        direct = line_element_tensors(s.f, s.g, s.h, s.r)
+        assert sp.simplify(geo.kretschmann_symbolic(metric) - direct["kretschmann"]) == 0
+        assert sp.simplify(geo.ricci_scalar_symbolic(metric) - direct["ricci_scalar"]) == 0
+        difference = geo.einstein_tensor_symbolic(metric) - direct["einstein_mixed"]
+        assert difference.applyfunc(sp.simplify) == sp.zeros(4, 4)

@@ -51,17 +51,25 @@ eigenvalue.
 from __future__ import annotations
 
 import math
+import warnings
 from dataclasses import dataclass
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 
+from blackpy.errors import BlackPyWarning
+
 HALF_PI = 0.5 * math.pi
 _EIGHT_PI = 8.0 * math.pi
 
 CONDITIONS = ("NEC", "WEC", "SEC", "DEC")
-KINDS = ("vacuum", "perfect fluid", "anisotropic fluid", "neither")
+KINDS = ("vacuum", "perfect fluid", "anisotropic fluid", "neither", "undefined")
+
+#: Points with ``sin(theta)`` below this value are on the rotation axis for the numerical
+#: computation: Boyer-Lindquist-like coordinates are singular there (``g_phiphi = 0``) and
+#: round-off destroys the result before the axis is reached.
+AXIS_SIN_THETA = 5e-5
 
 
 def _inverse(g):
@@ -166,7 +174,7 @@ def classify_stress_energy(t_mixed, g_cov, curvature_scale, rtol: float = 1e-7):
     -------
     kind : str
         One of ``"vacuum"``, ``"perfect fluid"``, ``"anisotropic fluid"``,
-        ``"neither"``.
+        ``"neither"`` (also for input that is not finite).
     rho : float
         Energy density (NaN unless type I; 0 for vacuum).
     pressures : numpy.ndarray (3,)
@@ -230,14 +238,17 @@ class SourceResult:
         ``T^a_b = G^a_b / (8 pi)``, shape ``(n_r, n_theta, 4, 4)``, in units
         of 1/M^2, coordinates ``(t, r, theta, phi)``.
     kinds : numpy.ndarray of str
-        Point-wise classification.
+        Point-wise classification; ``"undefined"`` where the curvature is not
+        finite (on the rotation axis, a coordinate singularity).
     rho : numpy.ndarray
         Energy density (NaN where the source is not of type I).
     pressures : numpy.ndarray
         Principal pressures, shape ``(n_r, n_theta, 3)``, ascending.
     satisfied : dict of str -> numpy.ndarray of bool
         NEC, WEC, SEC, DEC point-wise (False where the source is not of
-        type I, because the conditions below do not apply there).
+        type I, because the conditions below do not apply there). Points
+        classified as ``"vacuum"`` count as satisfied without having been
+        tested: their source is below the tolerance.
     kretschmann : numpy.ndarray
         Kretschmann scalar on the grid.
     rtol : float
@@ -260,9 +271,13 @@ class SourceResult:
 
         ``"vacuum"`` if every point is vacuum; ``"perfect fluid"`` if every
         non-vacuum point is a perfect fluid; ``"anisotropic fluid"`` if every
-        point is of type I; otherwise ``"neither"``.
+        point is of type I; otherwise ``"neither"``. Undefined points (on
+        the rotation axis) are left out; ``"undefined"`` if there are no others.
         """
         found = set(self.kinds.ravel().tolist())
+        if found == {"undefined"}:
+            return "undefined"
+        found -= {"undefined"}
         if found <= {"vacuum"}:
             return "vacuum"
         if found <= {"vacuum", "perfect fluid"}:
@@ -272,8 +287,12 @@ class SourceResult:
         return "neither"
 
     def holds(self, condition: str) -> bool:
-        """True if ``condition`` (NEC, WEC, SEC or DEC) holds on the whole grid."""
-        return bool(np.all(self.satisfied[condition.upper()]))
+        """True if ``condition`` (NEC, WEC, SEC or DEC) holds at every defined grid point.
+
+        False if no grid point is defined.
+        """
+        defined = self.kinds != "undefined"
+        return bool(defined.any() and np.all(self.satisfied[condition.upper()][defined]))
 
     def fraction(self, kind: str) -> float:
         """Fraction of grid points classified as ``kind``."""
@@ -289,8 +308,12 @@ class SourceResult:
             f"  grid: r in [{self.r.min():.6g}, {self.r.max():.6g}], "
             f"theta in [{self.theta.min():.4g}, {self.theta.max():.4g}]",
         ]
+        defined = self.kinds != "undefined"
+        if not defined.any():
+            lines.append("Energy conditions: undefined at every grid point.")
+            return "\n".join(lines)
         for name in CONDITIONS:
-            ok = self.satisfied[name]
+            ok = self.satisfied[name] | ~defined
             if ok.all():
                 lines.append(f"{name}: satisfied on the grid")
             else:
@@ -299,6 +322,19 @@ class SourceResult:
                     f"{name}: VIOLATED at {int((~ok).sum())} of {ok.size} grid points "
                     f"(r from {bad_r.min():.6g} to {bad_r.max():.6g})"
                 )
+        vacuum = self.kinds == "vacuum"
+        if vacuum.any() and self.kind != "vacuum":
+            lines.append(
+                f"NOT TESTED at {int(vacuum.sum())} of {vacuum.size} grid points (r from "
+                f"{self.r[vacuum].min():.6g} to {self.r[vacuum].max():.6g}): the source is below "
+                f"the tolerance (rtol = {self.rtol:g}) there and counts as vacuum. This is a "
+                "numerical limit, not evidence that the conditions hold."
+            )
+        if not defined.all():
+            lines.append(
+                f"UNDEFINED at {int((~defined).sum())} of {defined.size} grid points (rotation "
+                "axis or another coordinate singularity); they are left out above."
+            )
         return "\n".join(lines)
 
 
@@ -336,9 +372,14 @@ def effective_source(
         edge).
     theta : array, optional
         Polar angles. Default: ``n_theta`` points from 0.15 to pi - 0.15.
+        The rotation axis (``theta = 0, pi``) is a coordinate singularity:
+        points on it are NaN, classified as ``"undefined"``, and reported
+        with a :class:`blackpy.errors.BlackPyWarning`. Use
+        ``theta`` in ``[1e-3, pi - 1e-3]`` to approach it.
     rtol : float
         Relative tolerance; values this small relative to the local
-        curvature scale :math:`\sqrt{K}` count as zero.
+        curvature scale :math:`\sqrt{K}` count as zero ("vacuum"), and the
+        energy conditions are not tested there; ``summary()`` says where.
     **params
         Scalar metric parameters.
 
@@ -367,11 +408,23 @@ def effective_source(
     t_mixed, g_cov, kretschmann = (
         np.asarray(v) for v in metric.evaluate(_source_inputs_core, params, r_grid, theta_grid)
     )
+    on_axis = np.abs(np.sin(theta_grid)) < AXIS_SIN_THETA
+    if on_axis.any():
+        t_mixed = np.where(on_axis[..., None, None], np.nan, t_mixed)
+        kretschmann = np.where(on_axis, np.nan, kretschmann)
+        warnings.warn(
+            f"{int(on_axis.sum())} of {on_axis.size} grid points lie on the rotation axis "
+            "(theta = 0 or pi), where the coordinates are singular (g_phiphi = 0): the source "
+            "is NaN there. Use theta between 1e-3 and pi - 1e-3 instead.",
+            BlackPyWarning,
+            stacklevel=2,
+        )
     shape = r_grid.shape
-    kinds = np.empty(shape, dtype=object)
+    kinds = np.full(shape, "undefined", dtype=object)
+    defined = np.isfinite(t_mixed).all(axis=(-2, -1)) & np.isfinite(kretschmann)
     rho = np.full(shape, np.nan)
     pressures = np.full((*shape, 3), np.nan)
-    for index in np.ndindex(shape):
+    for index in zip(*np.nonzero(defined), strict=True):
         scale = math.sqrt(abs(float(kretschmann[index])))
         kinds[index], rho[index], pressures[index] = classify_stress_energy(
             t_mixed[index], g_cov[index], scale, rtol=rtol

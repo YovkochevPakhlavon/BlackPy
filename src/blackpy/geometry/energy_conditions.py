@@ -45,6 +45,12 @@ class EnergyConditionResult:
     rtol : float
         Relative tolerance used; a combination ``x`` counts as non-negative
         if ``x >= -rtol / h(r)``, which absorbs round-off in vacuum.
+    below_tolerance : numpy.ndarray of bool or None
+        True where ``|rho|``, ``|p_r|`` and ``|p_t|`` are all below the
+        tolerance ``rtol / h(r)``: the source cannot be told from vacuum there
+        and every condition counts as satisfied **without having been
+        tested**. A source that falls off exponentially ends in such a region
+        even if it violates a condition at every radius.
     """
 
     r: np.ndarray
@@ -53,9 +59,13 @@ class EnergyConditionResult:
     p_t: np.ndarray
     satisfied: dict
     rtol: float
+    below_tolerance: np.ndarray | None = None
 
     def holds(self, condition: str) -> bool:
-        """True if ``condition`` holds on the whole grid."""
+        """True if ``condition`` is violated nowhere on the grid.
+
+        Points :attr:`below_tolerance` count as satisfied.
+        """
         return bool(np.all(self.satisfied[condition.upper()]))
 
     def violated(self, condition: str) -> np.ndarray:
@@ -64,7 +74,9 @@ class EnergyConditionResult:
 
     def violation_intervals(self, condition: str) -> list[tuple[float, float]]:
         """Contiguous radial intervals ``(r_start, r_end)`` of violation (grid resolution)."""
-        bad = ~self.satisfied[condition.upper()]
+        return self._intervals(~self.satisfied[condition.upper()])
+
+    def _intervals(self, bad: np.ndarray) -> list[tuple[float, float]]:
         intervals, start = [], None
         for i, flag in enumerate(bad):
             if flag and start is None:
@@ -84,6 +96,18 @@ class EnergyConditionResult:
             else:
                 spans = ", ".join(f"[{a:.6g}, {b:.6g}]" for a, b in self.violation_intervals(name))
                 lines.append(f"{name}: VIOLATED for r in {spans}")
+        if self.below_tolerance is not None and self.below_tolerance.any():
+            if self.below_tolerance.all():
+                lines.append("(the source is zero within the tolerance on the whole grid)")
+            else:
+                spans = ", ".join(
+                    f"[{a:.6g}, {b:.6g}]" for a, b in self._intervals(self.below_tolerance)
+                )
+                lines.append(
+                    f"NOT TESTED for r in {spans}: |rho|, |p_r| and |p_t| are below the "
+                    f"tolerance {self.rtol:g}/h(r) there and count as zero. This is a numerical "
+                    "limit, not evidence that the conditions hold."
+                )
         return "\n".join(lines)
 
 
@@ -145,4 +169,13 @@ def energy_conditions(
     sec = nec & nonneg(rho + p_r + 2.0 * p_t)
     dec = nonneg(rho - np.abs(p_r)) & nonneg(rho - np.abs(p_t))
     satisfied = {"NEC": nec, "WEC": wec, "SEC": sec, "DEC": dec}
-    return EnergyConditionResult(r=r, rho=rho, p_r=p_r, p_t=p_t, satisfied=satisfied, rtol=rtol)
+    below = np.maximum(np.abs(rho), np.maximum(np.abs(p_r), np.abs(p_t))) <= tol
+    return EnergyConditionResult(
+        r=r,
+        rho=rho,
+        p_r=p_r,
+        p_t=p_t,
+        satisfied=satisfied,
+        rtol=rtol,
+        below_tolerance=below,
+    )

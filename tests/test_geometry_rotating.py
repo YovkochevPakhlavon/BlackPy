@@ -351,3 +351,20 @@ def test_extremal_parameter_reports_theta_dependence():
     res = geo.extremal_parameter(toy, "Q", bracket=(0.0, 2.0))
     assert float(res.value) == pytest.approx(1.0, abs=1e-13)  # equatorial solution
     assert not bool(res.theta_independent)
+
+
+def test_rotation_axis_is_reported_as_undefined(kerr_newman):
+    theta = np.array([0.0, 1e-3, 0.5 * math.pi, math.pi - 1e-3, math.pi])
+    with pytest.warns(bp.errors.BlackPyWarning, match="rotation axis"):
+        source = geo.effective_source(kerr_newman, [3.0], theta, a=0.5, Q=0.5)
+    assert source.kinds[0].tolist() == ["undefined", *["anisotropic fluid"] * 3, "undefined"]
+    assert np.isnan(source.rho[0, [0, -1]]).all() and np.isfinite(source.rho[0, 1:-1]).all()
+    # The undefined points do not count as violations or change the source type.
+    assert source.kind == "anisotropic fluid" and source.holds("DEC")
+    assert "UNDEFINED at 2 of 5" in source.summary() and "VIOLATED" not in source.summary()
+    # Next to the axis the closed form Q^2 / (8 pi rho^4) is still accurate.
+    expected = 0.25 / (8 * math.pi * (9.0 + 0.25 * np.cos(1e-3) ** 2) ** 2)
+    assert source.rho[0, 1] == pytest.approx(expected, rel=1e-6)
+    with pytest.warns(bp.errors.BlackPyWarning):
+        nothing = geo.effective_source(kerr_newman, [3.0], [0.0], a=0.5, Q=0.5)
+    assert nothing.kind == "undefined" and not nothing.holds("NEC")

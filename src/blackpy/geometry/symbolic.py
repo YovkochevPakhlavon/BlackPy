@@ -22,8 +22,60 @@ from __future__ import annotations
 import signal
 import threading
 import time
+from functools import lru_cache
 
 import sympy as sp
+
+
+def compact(expr):
+    """Shortest of a few equivalent forms of ``expr``.
+
+    ``sympy.simplify`` alone can return page-long results when the metric
+    functions contain special functions whose contributions cancel (for
+    example ``erfc`` in ``f``, ``f'`` and ``f''``): the terms cancel only after
+    the products are expanded, so that form is tried as well.
+    """
+    expr = sp.sympify(expr)
+    if not expr.free_symbols or expr.is_rational_function():
+        return sp.simplify(sp.cancel(sp.together(expr)))
+    expanded = sp.expand(expr)
+    if expanded == 0:
+        return sp.S.Zero
+    cancelled = sp.cancel(sp.together(expanded))
+    candidates = [expanded, sp.factor_terms(expanded), cancelled, sp.simplify(cancelled)]
+    if not expr.has(sp.Function):  # roots only: fast, and usually the best form
+        candidates.append(sp.simplify(expr))
+    return min(candidates, key=sp.count_ops)
+
+
+@lru_cache(maxsize=1)
+def _generic_tensors():
+    """:func:`line_element_tensors` for undefined ``f(r), g(r), h(r)`` (computed once)."""
+    r = sp.Symbol("r", real=True)
+    f, g, h = (sp.Function(name)(r) for name in ("f", "g", "h"))
+    return line_element_tensors(f, g, h, r), (f, g, h), r
+
+
+def static_tensors(f, g, h, r):
+    """:func:`line_element_tensors` for explicit metric functions, in compact form.
+
+    The tensors are derived once from the definitions for undefined functions
+    ``f, g, h``; the explicit functions are inserted at the end. Working with
+    the explicit functions from the start gives the same result, but takes
+    minutes and does not cancel when they contain special functions.
+    """
+    generic, functions, r_generic = _generic_tensors()
+    explicit = [sp.sympify(e).subs(r, r_generic) for e in (f, g, h)]
+    replacements = dict(zip(functions, explicit, strict=True))
+
+    def insert(expr):
+        return compact(expr.subs(replacements).doit()).subs(r_generic, r)
+
+    return {
+        "einstein_mixed": generic["einstein_mixed"].applyfunc(insert),
+        "ricci_scalar": insert(generic["ricci_scalar"]),
+        "kretschmann": insert(generic["kretschmann"]),
+    }
 
 
 def line_element_tensors(f, g, h, r):
