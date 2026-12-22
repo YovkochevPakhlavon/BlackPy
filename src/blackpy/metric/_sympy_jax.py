@@ -14,6 +14,7 @@ import builtins
 import dis
 from collections.abc import Callable, Sequence
 
+import jax
 import jax.numpy as jnp
 import jax.scipy.special as jsp_special
 
@@ -31,6 +32,58 @@ def _erfcinv_from_ndtri(x):
 #: ``jax.scipy.special.erfcinv`` exists only in recent JAX releases (it is
 #: missing, e.g., in 0.10.x); older releases get the ``ndtri`` form above.
 _erfcinv = getattr(jsp_special, "erfcinv", _erfcinv_from_ndtri)
+
+
+@jax.custom_jvp
+def _ei_fallback(x):
+    """Exponential integral ``Ei(x)`` for real ``x``, without ``jax.scipy.special.expi``.
+
+    NIST DLMF (dlmf.nist.gov): the power series 6.6.1,
+    ``Ei(x) = gamma + ln|x| + sum_k x^k / (k k!)``, for ``-1 <= x <= 40``; its
+    large-``x`` expansion 6.12.2, ``Ei(x) ~ (e^x / x) sum_k k! / x^k``, for
+    ``x > 40``; and ``Ei(x) = -E_1(-x)`` with the continued fraction 6.9.1 (its
+    even part) for ``x < -1``. The numbers of terms are fixed and sufficient for
+    double precision on these ranges.
+    """
+    x = jnp.asarray(x, dtype=float)
+    s = jnp.where((x >= -1.0) & (x <= 40.0), x, 1.0)
+    series = jax.lax.fori_loop(
+        1, 160, lambda i, acc: 1.0 / (160 - i) + s / (161 - i) * acc, jnp.zeros_like(s)
+    )
+    series = jnp.euler_gamma + jnp.log(jnp.abs(s)) + s * series
+
+    u = jnp.where(x > 40.0, x, 50.0)
+    large = jax.lax.fori_loop(0, 38, lambda i, acc: 1.0 + (38 - i) / u * acc, jnp.ones_like(u))
+    large = jnp.exp(u) / u * large
+
+    z = jnp.where(x < -1.0, -x, 2.0)
+    n_cf = 120
+    fraction = jax.lax.fori_loop(
+        0,
+        n_cf,
+        lambda i, acc: z + 2.0 * (n_cf - i) - 1.0 - (n_cf - i) ** 2 / acc,
+        z + 2.0 * n_cf + 1.0,
+    )
+    negative = -jnp.exp(-z) / fraction
+    return jnp.where(x < -1.0, negative, jnp.where(x > 40.0, large, series))
+
+
+@_ei_fallback.defjvp
+def _ei_fallback_jvp(primals, tangents):
+    (x,), (dx,) = primals, tangents
+    return _ei_fallback(x), jnp.exp(x) / x * dx
+
+
+def _ei(x):
+    """``Ei(x)``: ``jax.scipy.special.expi``, or :func:`_ei_fallback` where it is broken.
+
+    In several JAX releases (at least 0.4.30 and 0.6.2) ``expi`` fails for every
+    argument with ``AttributeError: 'float' object has no attribute 'dtype'``.
+    """
+    try:
+        return jsp_special.expi(x)
+    except AttributeError:
+        return _ei_fallback(x)
 
 
 def _erf2(x, y):
@@ -52,7 +105,7 @@ JAX_SPECIAL_FUNCTIONS: dict[str, Callable] = {
     "gamma": jsp_special.gamma,
     "beta": jsp_special.beta,
     "polygamma": jsp_special.polygamma,  # also digamma, printed as polygamma(0, x)
-    "Ei": jsp_special.expi,
+    "Ei": _ei,
 }
 
 # Functions from these modules work on Python floats only, not on JAX tracers.

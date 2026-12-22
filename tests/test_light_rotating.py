@@ -82,7 +82,9 @@ def test_kerr_contour_agrees_with_bardeen(kerr, a, inclination_deg):
     np.testing.assert_allclose(critical.eta, eta[5:-5:20], rtol=1e-10, atol=1e-11)
     # The contour is closed, symmetric about the alpha axis, and spans the photon region.
     assert contour.alpha.shape == (398,) and contour.inclination == inclination
-    np.testing.assert_allclose(contour.beta[1:199], -contour.beta[:199:-1], rtol=1e-13)
+    # beta is a square root: next to the tips (beta -> 0) round-off is amplified, by an
+    # amount that depends on the JAX version and the CPU (4e-12 seen with JAX 0.4.30).
+    np.testing.assert_allclose(contour.beta[1:199], -contour.beta[:199:-1], rtol=5e-11)
     r_min, r_max = lt.photon_region(kerr, inclination, a=a)
     assert contour.r_p.min() == pytest.approx(float(r_min), rel=1e-12)
     assert contour.r_p.max() == pytest.approx(float(r_max), rel=1e-12)

@@ -200,7 +200,8 @@ The special functions `erf`, `erfc`, `erfinv`, `erfcinv`, `erf2`, `gamma`,
 JAX implementation (for example `besselj`) is refused when the metric is built.
 Define such a metric with JAX callables instead (next section). `erfcinv` uses
 `jax.scipy.special.erfcinv` where the installed JAX has it, and the equivalent
-\(-\mathrm{ndtri}(x/2)/\sqrt 2\) otherwise.
+\(-\mathrm{ndtri}(x/2)/\sqrt 2\) otherwise; `Ei` has a replacement for JAX
+releases whose `jax.scipy.special.expi` fails.
 
 **Declare the spin of a rotating metric.** The inference guards (the spin
 `DegeneracyWarning`, `diagnostics["spin_correlations"]`, per-source spins in

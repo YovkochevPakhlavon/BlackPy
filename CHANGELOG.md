@@ -62,6 +62,9 @@ All notable changes to this project are documented here. The format follows
 - `import blackpy` failed with JAX releases that lack
   `jax.scipy.special.erfcinv` (e.g. 0.10.x): `erfcinv` in `from_sympy` now falls
   back to `-ndtri(x/2)/sqrt(2)` when JAX has no `erfcinv`.
+- `Ei` in `from_sympy` failed with JAX releases whose `jax.scipy.special.expi` is
+  broken (0.4.30 and 0.6.2: `'float' object has no attribute 'dtype'`), among them
+  the minimum supported version; BlackPy now has its own fallback.
 - A rotating metric built with a plain parameter `a` (e.g.
   `StationaryAxisymmetric.from_sympy(..., parameters={"a": 0.0})`) had no spin
   parameter, so the spin guards were silently off. A parameter named `a` without

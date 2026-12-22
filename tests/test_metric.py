@@ -147,6 +147,27 @@ def test_erfcinv_fallback_without_jax_erfcinv(monkeypatch):
         importlib.reload(sympy_jax)
 
 
+def test_exponential_integral_fallback_for_broken_jax_expi(monkeypatch):
+    """expi of JAX 0.4.30 and 0.6.2 raises AttributeError for every argument."""
+    import jax.scipy.special as jsp_special
+
+    from blackpy.metric._sympy_jax import _ei, _ei_fallback
+
+    x = np.array([-600.0, -30.0, -3.0, -1.001, -0.999, -0.2, 1e-8, 0.7, 2.9, 39.9, 40.1, 600.0])
+    # Reference: sympy's 30-digit evaluation (scipy's expi is off by 3e-14 near x = 40).
+    exact = np.array([float(sp.Ei(sp.Float(float(v), 30)).evalf(30)) for v in x])
+    np.testing.assert_allclose(jax.jit(_ei_fallback)(x), exact, rtol=5e-15)
+    np.testing.assert_allclose(jax.vmap(derivative(_ei_fallback))(x), np.exp(x) / x, rtol=1e-14)
+    second = np.exp(x) / x * (1 - 1 / x)
+    np.testing.assert_allclose(jax.vmap(derivative(_ei_fallback, 2))(x), second, rtol=1e-13)
+
+    def broken(x):
+        raise AttributeError("'float' object has no attribute 'dtype'")
+
+    monkeypatch.setattr(jsp_special, "expi", broken)
+    assert float(jax.jit(_ei)(0.7)) == pytest.approx(exact[7], rel=1e-14)
+
+
 def test_from_sympy_refuses_functions_without_jax_implementation():
     r = sp.Symbol("r", positive=True)
     for bad in (sp.besselj(0, r), sp.loggamma(r)):
