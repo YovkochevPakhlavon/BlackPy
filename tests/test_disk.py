@@ -148,11 +148,16 @@ def test_general_path_reproduces_the_static_one(rn, hayward):
 def test_refusals(rn, kerr):
     with pytest.raises(BlackPyError, match="no innermost stable circular orbit"):
         dk.radiative_efficiency(rn, Q=1.2)  # stable orbits down to the singularity region
-    with pytest.raises(BlackPyError, match=r"For the parameters \{'Q': 1.2\}"):
-        dk.radiative_efficiency(rn, Q=np.array([0.5, 1.2]))  # names the failing element
+    # An array never stops at one element: NaN where the inner edge is not defined.
+    scan = np.asarray(dk.radiative_efficiency(rn, Q=np.array([0.5, 1.2])))
+    assert scan[0] == pytest.approx(float(dk.radiative_efficiency(rn, Q=0.5)), rel=1e-12)
+    assert np.isnan(scan[1])
     two = bp.StaticSpherical(lambda r, A=-0.05: 1 - 2 / r + A * jnp.exp(-(((r - 15.0) / 1.5) ** 2)))
     with pytest.raises(BlackPyError, match="several marginally stable orbits"):
         dk.page_thorne_flux(two)
+    ambiguous = np.asarray(dk.radiative_efficiency(two, A=np.array([0.0, -0.05])))
+    assert ambiguous[0] == pytest.approx(1.0 - math.sqrt(8.0 / 9.0), rel=1e-12)
+    assert np.isnan(ambiguous[1])
     profile = dk.page_thorne_flux(two, np.array([25.0, 40.0]), r_in=19.3)  # explicit inner edge
     assert profile.r_in == 19.3 and np.all(profile.flux > 0.0)
     with pytest.raises(BlackPyError, match="No circular orbit"):

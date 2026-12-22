@@ -66,7 +66,7 @@ from typing import NamedTuple
 import jax.numpy as jnp
 import numpy as np
 
-from blackpy._numerics import find_roots, gauss_legendre, value_and_derivative
+from blackpy._numerics import find_roots, gauss_legendre, nanmax_or_nan, value_and_derivative
 from blackpy.errors import BlackPyError
 from blackpy.orbits.circular import (
     _options,
@@ -74,6 +74,7 @@ from blackpy.orbits.circular import (
     direction_sign,
     energy_core,
     exists_core,
+    marginally_stable_core,
     marginally_stable_orbits,
     omega_phi_core,
     require_equatorial_orbits,
@@ -206,21 +207,19 @@ def inner_edge(metric, *, direction="prograde", r_in=None, n_scan: int = 256, **
     return edges[0]
 
 
+def inner_edge_core(metric, p, n_scan=256, direction=1):
+    """The ISCO if it is the only inner edge of a stable region, else NaN (vectorisable)."""
+    roots, is_inner = marginally_stable_core(metric, p, n_scan=n_scan, direction=direction)
+    return jnp.where(jnp.sum(is_inner) == 1, nanmax_or_nan(roots, is_inner), jnp.nan)
+
+
 def _inner_edges(metric, direction, params):
-    """:func:`inner_edge` for scalar or array parameters (one call per element)."""
-    arrays = {k: np.asarray(v, dtype=float) for k, v in params.items()}
-    if all(a.ndim == 0 for a in arrays.values()):
+    """:func:`inner_edge` for scalar parameters; for arrays NaN where it is not defined."""
+    if all(np.ndim(v) == 0 for v in params.values()):
         return inner_edge(metric, direction=direction, **params)
-    names = list(arrays)
-    broadcast = np.broadcast_arrays(*arrays.values())
-    edges = np.empty(broadcast[0].shape)
-    for index in np.ndindex(edges.shape):
-        point = {k: float(b[index]) for k, b in zip(names, broadcast, strict=True)}
-        try:
-            edges[index] = inner_edge(metric, direction=direction, **point)
-        except BlackPyError as exc:
-            raise BlackPyError(f"For the parameters {point}: {exc}") from exc
-    return edges
+    if metric.is_rotating_class:
+        require_equatorial_orbits(metric)
+    return metric.evaluate(inner_edge_core, params, **_options(metric, direction))
 
 
 # ----------------------------------------------------------------------------- public API
@@ -238,16 +237,21 @@ def radiative_efficiency(metric, *, direction="prograde", r_in=None, **params):
     r_in : float, optional
         Inner edge in units of M; default: the ISCO (see :func:`inner_edge`).
     **params
-        Metric parameters (scalars or arrays, broadcast together). With the
-        default inner edge, :func:`inner_edge` is called once per broadcast
-        element; an element whose inner edge is not defined (no ISCO, or
-        several) raises an error that names its parameter values.
+        Metric parameters (scalars or arrays, broadcast together).
 
     Returns
     -------
     jax.Array
         Schwarzschild: :math:`1 - \sqrt{8/9} = 0.0572`. Kerr prograde tends to
-        :math:`1 - 1/\sqrt3 = 0.423` as :math:`a \to 1`.
+        :math:`1 - 1/\sqrt3 = 0.423` as :math:`a \to 1`. With array
+        parameters the result is NaN where the inner edge is not defined (no
+        ISCO, or several possible inner edges).
+
+    Raises
+    ------
+    BlackPyError
+        For scalar parameters without a well-defined inner edge; the message
+        says which case it is (see :func:`inner_edge`).
     """
     sign = direction_sign(direction)
     if r_in is None:
