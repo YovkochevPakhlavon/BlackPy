@@ -17,7 +17,11 @@ Rotating metrics (:class:`blackpy.metric.StationaryAxisymmetric`)
 * **QPO triplets**: the low-frequency (type-C) QPO is fitted as well, as the
   nodal precession frequency ``|nu_phi - nu_theta|`` at the same radius
   (Gaussian term, like the twin peaks). With the RP model this is the
-  relativistic-precession-model triplet likelihood.
+  relativistic-precession-model triplet likelihood. With any other model it
+  is the assignment of Stuchlik & Kolos (2016), Table 1, an assumption in
+  addition to the twin-peak model, and a
+  :class:`blackpy.errors.ModelAssumptionWarning` says so unless
+  ``use_low_frequency`` is given explicitly.
 * **Spin and deformation bounds**: the likelihood is zero outside the
   metric's declared black hole domain and wherever no event horizon exists
   (``require_black_hole=True``), so the allowed spin range depends on the
@@ -42,6 +46,7 @@ from dataclasses import dataclass, field
 import jax
 import jax.numpy as jnp
 import numpy as np
+from jax.scipy.special import ndtr
 
 from blackpy._deprecation import warn_deprecated
 from blackpy.data import QPODataset, ShadowDataset, load
@@ -51,13 +56,14 @@ from blackpy.errors import (
     CircularInferenceWarning,
     DegeneracyWarning,
     IgnoredDataWarning,
+    ModelAssumptionWarning,
     NodalPrecessionUnavailableError,
     NotAsymptoticallyFlatError,
     SpinIgnoredWarning,
     UnverifiedDataWarning,
 )
 from blackpy.geometry.horizons import static_domain_core
-from blackpy.infer.priors import Gaussian, Isotropic, Prior, Uniform
+from blackpy.infer.priors import Gaussian, Isotropic, LogUniform, Prior, Uniform
 from blackpy.light.plasma import PlasmaModel, static_shadow_radius_core, with_plasma
 from blackpy.light.rotating import (
     BAMBI2019_FACTOR,
@@ -67,7 +73,7 @@ from blackpy.light.rotating import (
     warn_if_definition_mismatch,
 )
 from blackpy.light.shadow import shadow_radius_core
-from blackpy.orbits.circular import direction_sign, require_equatorial_orbits
+from blackpy.orbits.circular import direction_sign, isco_core, require_equatorial_orbits
 from blackpy.orbits.qpo import QPOModel, get_qpo_model
 
 #: Name of the inclination nuisance parameter (degrees) of rotating-metric shadows.
@@ -80,6 +86,10 @@ LEGACY_INCLINATION = "inclination"
 
 #: Default prior of the inclination: random orientation, 0 to 90 degrees.
 DEFAULT_INCLINATION_PRIOR = (0.0, 90.0)
+
+#: QPO models of the relativistic precession family, in which the low-frequency QPO is the
+#: nodal precession frequency by construction.
+PRECESSION_MODELS = ("RP", "RP1", "RP2")
 
 #: Default prior on the orbital radius of a QPO source, in units of M.
 DEFAULT_RADIUS_PRIOR = (1.0, 50.0)
@@ -141,6 +151,24 @@ def _tex(text: str) -> str:
 
 def _slug(dataset_id: str) -> str:
     return dataset_id.split("/")[-1]
+
+
+def _prior_survival(prior: Prior, name: str):
+    """JAX function ``x -> P(X > x)`` of a built-in prior."""
+    if isinstance(prior, Uniform):
+        return lambda x: jnp.clip((prior.high - x) / (prior.high - prior.low), 0.0, 1.0)
+    if isinstance(prior, LogUniform):
+        width = math.log(prior.high / prior.low)
+        return lambda x: jnp.clip(jnp.log(prior.high / x) / width, 0.0, 1.0)
+    if isinstance(prior, Gaussian):
+        # Differences of upper tails: accurate far above the mean as well.
+        tail = lambda x: ndtr(-(x - prior.mean) / prior.sigma)
+        low, high = tail(prior.low), tail(prior.high)
+        return lambda x: jnp.clip((tail(x) - high) / (low - high), 0.0, 1.0)
+    raise ValueError(
+        f"radius_above_isco=True needs a Uniform, LogUniform or Gaussian prior for '{name}', "
+        f"got {type(prior).__name__}: its probability above the ISCO is not known."
+    )
 
 
 def _split_normal_logpdf(model, obs, sigma_minus, sigma_plus):
@@ -269,6 +297,7 @@ def build_problem(
     per_source: Sequence[str] | None = None,
     shadow_mass_prior: str | Mapping[str, str] | None = None,
     circularity: str | None = None,
+    radius_above_isco: bool = False,
 ) -> Problem:
     """Assemble parameters, priors and the joint log-likelihood.
 
@@ -313,6 +342,12 @@ def build_problem(
         Fit the low-frequency QPO of triplets as the nodal precession
         frequency. Default: True for rotating metrics, False for static
         ones (where it vanishes identically; asking for it is an error).
+        With a QPO model other than RP, RP1 and RP2 the default emits a
+        :class:`blackpy.errors.ModelAssumptionWarning`: Stuchlik & Kolos
+        (2016) assign the low-frequency QPO to the nodal precession in all
+        models, but outside relativistic precession this is an assumption in
+        addition to the twin-peak model. Pass ``False`` to fit the twin peaks alone, or ``True``
+        to confirm the assignment.
     require_black_hole : bool, optional
         Give zero likelihood to parameter values outside the metric's
         declared black hole domain or without an event horizon. Default:
@@ -340,7 +375,11 @@ def build_problem(
         one of the two**; the spin is per source unless listed in
         ``shared``, and each shadow source has its own inclination
         (``inclination_deg_<source>``). In all other fits the default is
-        ``shared``, as in earlier versions.
+        ``shared``, as in earlier versions; if that gives several black
+        holes one sampled spin, a
+        :class:`blackpy.errors.ModelAssumptionWarning` is raised until the
+        spin is listed in one of the two (different black holes have
+        different spins: usually ``per_source=["a"]``).
     shadow_mass_prior : str or mapping of str -> str, optional
         Which mass prior of a shadow dataset the Gaussian bound on
         ``r_sh/M`` assumes (a key of ``dataset.mass_priors``, e.g.
@@ -358,6 +397,17 @@ def build_problem(
         default. If it differs from the definition the bound was derived
         for, a :class:`blackpy.errors.CircularityDefinitionWarning` is
         raised.
+    radius_above_isco : bool
+        Normalise the radius prior of every QPO source above the ISCO,
+        :math:`\\pi(r \\mid \\theta) = \\pi(r) / P(r > r_{\\rm ISCO}(\\theta))`
+        for :math:`r > r_{\\rm ISCO}`, instead of using :math:`\\pi(r)` as
+        given (default). Radii inside the ISCO have zero likelihood in both
+        cases; by default the prior probability lost there stays in the
+        evidence, as a factor that depends on the metric. Use True when
+        evidences of different metrics or orbit directions are compared
+        (theory section 11). Priors must be ``Uniform``, ``LogUniform`` or
+        ``Gaussian``. Not used by Fisher forecasts, which ignore the
+        normalisation.
 
     Returns
     -------
@@ -394,6 +444,7 @@ def build_problem(
     sign = direction_sign(direction)
     if qpo_sets:
         require_equatorial_orbits(metric)
+    low_frequency_by_default = use_low_frequency is None
     if use_low_frequency is None:
         use_low_frequency = rotating
     elif use_low_frequency and not rotating:
@@ -442,6 +493,12 @@ def build_problem(
     spin = getattr(metric, "spin_parameter", None)
     if multi_shadow and spin is not None and spin not in shared_set:
         per_source_set.add(spin)
+    spin_shared_by_default = (
+        len(datasets) >= 2
+        and spin is not None
+        and spin in priors
+        and spin not in shared_set | per_source_set
+    )
     if per_source_set and len(datasets) < 2:
         raise ValueError(
             "per_source needs at least two datasets; with one dataset every parameter is "
@@ -622,6 +679,19 @@ def build_problem(
             inclination[slug] = ("free", add_parameter(key, label, prior, "nuisance", INCLINATION))
         if multi_shadow:
             priors.pop(INCLINATION, None)
+    if radius_above_isco and not qpo_sets:
+        raise ValueError(
+            "radius_above_isco=True concerns the orbital radius of QPO sources, but no QPO "
+            "dataset was given: drop the option."
+        )
+    radius_survival = (
+        {
+            slug: _prior_survival(prior_list[i_radius], names[i_radius])
+            for slug, (_, i_radius) in source_index.items()
+        }
+        if radius_above_isco
+        else {}
+    )
     if priors:
         raise ValueError(
             f"Priors were given for unknown parameters {sorted(priors)}. "
@@ -708,6 +778,26 @@ def build_problem(
                 f"The low-frequency (type-C) QPO of {ignored_low} is ignored: {reason}. Only "
                 "the twin high-frequency QPOs are fitted.",
                 IgnoredDataWarning,
+                stacklevel=3,
+            )
+        if used_low and low_frequency_by_default and model.name not in PRECESSION_MODELS:
+            warnings.warn(
+                f"The low-frequency (type-C) QPO of {used_low} is fitted as the nodal precession "
+                f"frequency nu_phi - nu_theta together with the '{model.name}' model of the twin "
+                "peaks. Stuchlik & Kolos (2016, Table 1) make this assignment for every model, "
+                f"but it comes from relativistic precession, so the result tests '{model.name}' "
+                "plus nodal precession. Pass use_low_frequency=False to fit the twin peaks "
+                "only, or use_low_frequency=True to confirm the assignment.",
+                ModelAssumptionWarning,
+                stacklevel=3,
+            )
+        if spin_shared_by_default:
+            warnings.warn(
+                f"One spin '{spin}' is fitted to {len(datasets)} black holes "
+                f"({[d.object for d in datasets]}). Each black hole has its own spin: pass "
+                f"per_source=['{spin}'] (copies named e.g. '{spin}_{slugs[0]}'), or "
+                f"shared=['{spin}'] to confirm that a common value is meant.",
+                ModelAssumptionWarning,
                 stacklevel=3,
             )
         if rotating_sources:
@@ -881,6 +971,14 @@ def build_problem(
                 total = total + _split_normal_logpdf(
                     values[k], row["value"], row["err_minus"], row["err_plus"]
                 )
+        for slug, survival in radius_survival.items():
+            # Radius prior normalised above the ISCO: pi(r) / P(r > r_isco). Without an
+            # ISCO nothing is cut off.
+            r_isco = isco_core(metric, metric_parameters(theta, slug), direction=sign)
+            fraction = jnp.where(jnp.isfinite(r_isco), survival(r_isco), 1.0)
+            allowed = (fraction > 0.0) & ~(theta[source_index[slug][1]] < r_isco)
+            safe = jnp.where(fraction > 0.0, fraction, 1.0)
+            total = jnp.where(allowed, total - jnp.log(safe), -jnp.inf)
         if require_black_hole:
             for slug in distinct_layouts.values():
                 p = metric_parameters(theta, slug)
@@ -952,6 +1050,7 @@ def build_problem(
         "static_metric_for_rotating_sources": rotating_sources,
         "direction": "prograde" if sign > 0 else "retrograde",
         "require_black_hole": bool(require_black_hole),
+        "radius_above_isco": bool(radius_above_isco),
         "shadow_size": (shadow_size + " radius") if uses_inclination else None,
         "inclination_deg": single_inclination,
         "inclinations_deg": inclination_record or None,

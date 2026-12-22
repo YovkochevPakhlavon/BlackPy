@@ -506,7 +506,8 @@ class FitResult:
         Parameters
         ----------
         path : str or pathlib.Path
-            Destination; the suffix ``.npz`` is added if missing.
+            Destination; ``.npz`` is appended if the name does not end with it
+            (``"scan_0.005"`` becomes ``"scan_0.005.npz"``).
 
         Returns
         -------
@@ -515,7 +516,8 @@ class FitResult:
         """
         path = Path(path)
         if path.suffix != ".npz":
-            path = path.with_suffix(".npz")
+            # Not with_suffix(): it would cut "scan_0.005" down to "scan_0.npz".
+            path = path.with_name(path.name + ".npz")
         record = {
             "bundle_format": BUNDLE_FORMAT,
             "param_names": self.param_names,

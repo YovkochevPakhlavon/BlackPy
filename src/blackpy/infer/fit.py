@@ -46,6 +46,12 @@ DEGENERACY_CORRELATION = 0.9
 PREDICTIVE_DRAWS = 4000
 
 
+def _round_up(steps: float) -> int:
+    """Round a number of steps up to two significant digits."""
+    unit = 10 ** max(int(np.floor(np.log10(max(steps, 1.0)))) - 1, 0)
+    return int(np.ceil(steps / unit) * unit)
+
+
 def _versions() -> dict:
     import dynesty
     import emcee
@@ -104,6 +110,10 @@ class Fit:
         Name of the definition of the deviation from circularity with which
         the circularity bound of the shadow datasets is applied; see
         :func:`blackpy.infer.build_problem`.
+    radius_above_isco : bool
+        Normalise the radius prior of each QPO source above the ISCO
+        (default False). Recommended when evidences of different metrics
+        are compared; see :func:`blackpy.infer.build_problem`.
     **sampler_kwargs
         emcee: ``nwalkers`` (default ``max(32, 4 ndim)``), ``nsteps`` (5000),
         ``max_steps`` (= ``nsteps``; if larger, sampling continues in blocks
@@ -139,6 +149,7 @@ class Fit:
         per_source=None,
         shadow_mass_prior=None,
         circularity: str | None = None,
+        radius_above_isco: bool = False,
         **sampler_kwargs,
     ):
         if sampler not in SAMPLERS:
@@ -166,6 +177,7 @@ class Fit:
             "per_source": per_source,
             "shadow_mass_prior": shadow_mass_prior,
             "circularity": circularity,
+            "radius_above_isco": radius_above_isco,
         }
         self.problem: Problem = build_problem(
             model, data, qpo_model, self.priors, fixed=self.fixed, **self.options
@@ -422,7 +434,14 @@ class Fit:
             warnings.warn(
                 f"emcee chain not converged: {total} steps is less than {AUTOCORR_FACTOR:.0f} "
                 f"times the integrated autocorrelation time (max tau = {np.nanmax(tau):.1f}). "
-                "Increase nsteps or set max_steps; do not quote constraints from this chain.",
+                + (
+                    f"About {_round_up(1.5 * AUTOCORR_FACTOR * np.max(tau))} steps are needed "
+                    "if this estimate of tau holds (it usually grows with the chain): set "
+                    "max_steps to that or more"
+                    if np.all(np.isfinite(tau))
+                    else "Increase nsteps or set max_steps"
+                )
+                + "; do not quote constraints from this chain.",
                 ConvergenceWarning,
                 stacklevel=3,
             )

@@ -13,6 +13,7 @@ from blackpy.errors import (
     BlackPyWarning,
     DegeneracyWarning,
     IgnoredDataWarning,
+    ModelAssumptionWarning,
     NodalPrecessionUnavailableError,
     NotSeparableError,
     ReflectionSymmetryError,
@@ -24,6 +25,7 @@ from blackpy.infer import (
     FitResult,
     Gaussian,
     Isotropic,
+    LogUniform,
     Uniform,
     build_problem,
     prior_from_dict,
@@ -401,3 +403,75 @@ def test_gaussian_spin_prior_and_fixed_spin(kerr):
     informed = build_problem(kerr, data, "RP", {"a": Gaussian(0.3, 0.05, low=0.0, high=0.998)})
     assert informed.priors[0].to_dict()["type"] == "Gaussian"
     assert float(jnp.asarray(informed.log_likelihood(np.array([0.3, 6.0, 5.8])))) > -10
+
+
+# ----------------------------------------------------------------------------- assumptions
+
+
+def test_low_frequency_qpo_outside_relativistic_precession_warns(kerr):
+    """The nodal assignment for ER, WD, TD is an assumption: said unless confirmed."""
+    data = kerr_triplet(kerr)
+    priors = {"a": Uniform(0, 0.99)}
+    for name in ("ER", "TD", "WD"):
+        with pytest.warns(ModelAssumptionWarning, match=f"'{name}' model.*use_low_frequency"):
+            problem = build_problem(kerr, data, name, priors)
+        assert [row["label"] for row in problem.data_table][-1] == "nu_low[src]"  # unchanged
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", BlackPyWarning)
+        build_problem(kerr, data, "RP", priors)
+        build_problem(kerr, data, "ER", priors, use_low_frequency=True)
+    with pytest.warns(IgnoredDataWarning) as record:
+        build_problem(kerr, data, "ER", priors, use_low_frequency=False)
+    assert not any(issubclass(w.category, ModelAssumptionWarning) for w in record)
+
+
+def test_one_spin_for_several_black_holes_warns(kerr):
+    data = [kerr_triplet(kerr, name="one"), kerr_triplet(kerr, name="two")]
+    priors = {"a": Uniform(0, 0.99)}
+    with pytest.warns(ModelAssumptionWarning, match=r"per_source=\['a'\]"):
+        assert build_problem(kerr, data, "RP", priors).param_names[0] == "a"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", BlackPyWarning)
+        separate = build_problem(kerr, data, "RP", priors, per_source=["a"])
+        assert separate.param_names[:2] == ["a_one", "a_two"]
+        assert build_problem(kerr, data, "RP", priors, shared=["a"]).param_names[0] == "a"
+        build_problem(kerr, data, "RP", {"r": Uniform(2, 20)}, fixed={"a": 0.3})  # not sampled
+
+
+@pytest.mark.parametrize(
+    "prior",
+    [Uniform(2.0, 20.0), LogUniform(2.0, 20.0), Gaussian(7.0, 3.0, low=2.0, high=20.0)],
+    ids=lambda p: type(p).__name__,
+)
+def test_radius_prior_normalised_above_the_isco(kerr, prior):
+    data = kerr_triplet(kerr)
+    priors = {"a": Uniform(-0.99, 0.99), "r": prior}
+    plain = build_problem(kerr, data, "RP", priors)
+    conditional = build_problem(kerr, data, "RP", priors, radius_above_isco=True)
+    assert conditional.description["radius_above_isco"] is True
+    for a in (0.0, 0.3, 0.9):
+        theta = np.array([a, 6.0, 7.5])
+        r_isco = float(bp.orbits.isco(kerr, a=a))
+        difference = float(conditional.log_likelihood(theta)) - float(plain.log_likelihood(theta))
+        assert difference == pytest.approx(-math.log(1.0 - float(prior.cdf(r_isco))), rel=1e-9)
+        # The conditional density integrates to one over r > r_isco.
+        r = np.linspace(r_isco, 20.0, 200001)
+        density = np.exp(prior.logpdf(r) + difference)
+        assert float(np.sum(0.5 * (density[1:] + density[:-1]) * np.diff(r))) == pytest.approx(
+            1.0, abs=1e-6
+        )
+        inside = np.array([a, 6.0, 0.98 * r_isco])
+        assert float(conditional.log_likelihood(inside)) == -np.inf
+
+
+def test_radius_above_isco_refusals(kerr):
+    data = kerr_triplet(kerr)
+    with pytest.raises(ValueError, match="needs a Uniform, LogUniform or Gaussian"):
+        build_problem(kerr, data, "RP", {"r": Isotropic(2, 20)}, radius_above_isco=True)
+    # No radius above the ISCO inside the prior range: no prior probability is left.
+    narrow = build_problem(
+        kerr, data, "RP", {"a": Uniform(-0.9, 0.9), "r": Uniform(2, 4)}, radius_above_isco=True
+    )
+    assert float(narrow.log_likelihood(np.array([0.0, 6.0, 3.9]))) == -np.inf
+    with pytest.raises(ValueError, match="no QPO dataset"):
+        build_problem(kerr, "eht/sgra", priors={"a": Uniform(0, 0.9)}, radius_above_isco=True)

@@ -522,3 +522,19 @@ def test_registry_dataset_versions_are_recorded(rn):
     assert recorded["qpo/gro_j1655_40"]["sha256"] == bp.data.load("qpo/gro_j1655_40").sha256
     assert recorded["eht/sgra"]["dataset_version"] == bp.data.load("eht/sgra").dataset_version
     assert problem.description["ignored_low_frequency_qpos"] == ["qpo/gro_j1655_40"]
+
+
+def test_save_keeps_decimals_in_the_file_name(tmp_path):
+    """``scan_0.005`` must not be cut to ``scan_0`` (results overwrote each other)."""
+    result = FitResult(
+        samples=np.zeros((4, 1)),
+        log_prob=np.zeros(4),
+        param_names=["Q"],
+        param_labels=["Q"],
+        priors={"Q": Uniform(0, 1)},
+        sampler="emcee",
+    )
+    names = [result.save(tmp_path / f"scan_{x}").name for x in (0.001, 0.005)]
+    assert names == ["scan_0.001.npz", "scan_0.005.npz"]
+    assert result.save(tmp_path / "fit.npz").name == "fit.npz"
+    assert len(list(tmp_path.iterdir())) == 3

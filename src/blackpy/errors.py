@@ -87,6 +87,12 @@ class IgnoredDataWarning(BlackPyWarning):
     """Part of a dataset cannot be used by the current model and is ignored."""
 
 
+class ModelAssumptionWarning(BlackPyWarning):
+    """A fit rests on a physical assumption that was not stated explicitly: one spin
+    for several black holes, or a low-frequency QPO read as the nodal precession
+    frequency in a QPO model other than relativistic precession."""
+
+
 class CircularityDefinitionWarning(BlackPyWarning):
     """A bound on the deviation from circularity is combined with a definition of
     Delta C other than the one the bound was derived for."""
@@ -111,6 +117,7 @@ __all__ = [
     "DegeneracyWarning",
     "ForecastWarning",
     "IgnoredDataWarning",
+    "ModelAssumptionWarning",
     "NodalPrecessionUnavailableError",
     "NotAsymptoticallyFlatError",
     "NotSeparableError",
