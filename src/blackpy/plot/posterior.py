@@ -5,25 +5,39 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 
+import numpy as np
+
 from blackpy.infer.result import FitResult
 
 
 def corner(
-    result: FitResult,
+    result: FitResult | Sequence[FitResult],
     *,
     truths: Mapping[str, float] | None = None,
     parameters: Sequence[str] | None = None,
+    labels: Sequence[str] | None = None,
+    colors: Sequence | None = None,
     **kwargs,
 ):
     """Corner plot of the posterior samples (wrapper around ``corner.corner``).
 
     Parameters
     ----------
-    result : FitResult
+    result : FitResult or sequence of FitResult
+        One posterior, or several drawn on top of each other. Several
+        posteriors share the axis ranges, their histograms are normalised to
+        unit area, and titles and quantile lines are off by default because
+        they would overlap.
     truths : mapping, optional
         Reference values by parameter name, drawn as lines.
     parameters : sequence of str, optional
-        Subset (and order) of parameters to show. Default: all.
+        Subset (and order) of parameters to show. Default: all parameters of
+        the (first) result; every result must have them.
+    labels : sequence of str, optional
+        Legend entries, one per result. (With a single result, a sequence of
+        axis labels as in ``corner.corner``.)
+    colors : sequence of matplotlib colors, optional
+        One color per result (default: the matplotlib color cycle).
     **kwargs
         Passed on to ``corner.corner``.
 
@@ -33,19 +47,71 @@ def corner(
     """
     import corner as corner_module
 
-    names = list(parameters) if parameters is not None else list(result.param_names)
-    idx = [result.param_names.index(n) for n in names]
-    labels = [f"${result.param_labels[i]}$" for i in idx]
-    truth_list = None if truths is None else [truths.get(n) for n in names]
+    several = not isinstance(result, FitResult)
+    results = list(result) if several else [result]
+    if not results:
+        raise ValueError("corner() needs at least one FitResult.")
+    names = list(parameters) if parameters is not None else list(results[0].param_names)
+    for k, res in enumerate(results):
+        missing = [n for n in names if n not in res.param_names]
+        if missing:
+            raise ValueError(
+                f"Result {k} has no parameter(s) {missing} (it has {list(res.param_names)}). "
+                "Choose common parameters with parameters=[...]."
+            )
+    columns = [[res.param_names.index(n) for n in names] for res in results]
     options = {
-        "labels": labels,
-        "truths": truth_list,
+        "labels": [f"${results[0].param_labels[i]}$" for i in columns[0]],
+        "truths": None if truths is None else [truths.get(n) for n in names],
         "quantiles": [0.16, 0.5, 0.84],
         "show_titles": True,
         "title_fmt": ".3g",
     }
+    if not several:
+        if labels is not None:
+            options["labels"] = list(labels)
+        if colors is not None:
+            options["color"] = colors[0]
+        options.update(kwargs)
+        return corner_module.corner(results[0].samples[:, columns[0]], **options)
+
+    if labels is not None and len(labels) != len(results):
+        raise ValueError(f"labels has {len(labels)} entries for {len(results)} results.")
+    if colors is None:
+        colors = [f"C{k % 10}" for k in range(len(results))]
+    elif len(colors) != len(results):
+        raise ValueError(f"colors has {len(colors)} entries for {len(results)} results.")
+    samples = [res.samples[:, idx] for res, idx in zip(results, columns, strict=True)]
+    low = np.min([s.min(axis=0) for s in samples], axis=0)
+    high = np.max([s.max(axis=0) for s in samples], axis=0)
+    options.update(
+        quantiles=[],
+        show_titles=False,
+        range=list(zip(low.tolist(), high.tolist(), strict=True)),
+        plot_datapoints=False,
+        plot_density=False,
+        no_fill_contours=True,
+    )
     options.update(kwargs)
-    return corner_module.corner(result.samples[:, idx], **options)
+    hist_kwargs = {"density": True, **(options.pop("hist_kwargs", None) or {})}
+    figure = options.pop("fig", None)
+    tops = np.zeros(len(names))
+    for sample, color in zip(samples, colors, strict=True):
+        # corner writes the color into hist_kwargs: every call needs its own copy.
+        figure = corner_module.corner(
+            sample, fig=figure, color=color, hist_kwargs={"color": color, **hist_kwargs}, **options
+        )
+        # Every call rescales the histogram axes to its own maximum: keep the largest.
+        diagonal = np.asarray(figure.axes).reshape(len(names), len(names)).diagonal()
+        tops = np.maximum(tops, [ax.get_ylim()[1] for ax in diagonal])
+        for ax, top in zip(diagonal, tops, strict=True):
+            ax.set_ylim(0.0, top)
+    if labels is not None:
+        from matplotlib.lines import Line2D
+
+        handles = [Line2D([], [], color=c, label=t) for c, t in zip(colors, labels, strict=True)]
+        figure.legend(handles=handles, loc="upper right")
+    return figure
 
 
 def _format(median: float, plus: float, minus: float) -> str:

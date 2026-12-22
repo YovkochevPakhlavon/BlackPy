@@ -216,3 +216,85 @@ def test_forecast_plot_ellipses_match_the_covariance(kerr):
     with pytest.raises(ValueError, match="not 3 x 3"):
         bp.plot.forecast(prediction, figure=corner_like)
     plt.close("all")
+
+
+def test_profile_styles_and_black_holes_only(rn, kerr):
+    q = np.linspace(0.9, 1.1, 21)  # crosses the extremal value: no horizon for Q > 1
+    ax = bp.plot.profile(rn, "isco", Q=q, line_kwargs={"color": "k", "label": "RN", "ls": "--"})
+    (line,) = ax.get_lines()
+    assert line.get_color() == "k" and line.get_linestyle() == "--"
+    assert ax.get_legend().get_texts()[0].get_text() == "RN"
+    assert np.isfinite(line.get_ydata()[q > 1.001]).any()
+    plt.close(ax.figure)
+    ax = bp.plot.profile(rn, "isco", Q=q, black_holes_only=True)
+    y = ax.get_lines()[0].get_ydata()
+    assert np.isnan(y[q > 1.001]).all() and np.isfinite(y[q < 0.999]).all()
+    plt.close(ax.figure)
+    a = np.linspace(0.0, 0.9, 21)
+    ax = bp.plot.profile(kerr, "isco", a=a, direction="retrograde", black_holes_only=True)
+    np.testing.assert_allclose(
+        ax.get_lines()[0].get_ydata(), bp.orbits.isco(kerr, a=a, direction="retrograde")
+    )
+    bp.plot.profile(kerr, "energy_isco", a=a, ax=ax)
+    np.testing.assert_allclose(
+        ax.get_lines()[-1].get_ydata(), 1.0 - bp.disk.radiative_efficiency(kerr, a=a), rtol=1e-12
+    )
+    with pytest.raises(ValueError, match=r"line_kwargs=\{'color': 'k'\}"):
+        bp.plot.profile(rn, "isco", Q=q, color="k", ax=ax)
+    with pytest.raises(ValueError, match="even with one entry"):
+        bp.plot.profile([(rn, {"Q": q})], "isco", color="k", ax=ax)
+    with pytest.raises(ValueError, match="2 entries for 1 curves"):
+        bp.plot.profile(rn, "isco", Q=q, line_kwargs=[{}, {}], ax=ax)
+    plt.close(ax.figure)
+
+
+def test_radial_profile(rn, kerr):
+    r = np.linspace(4.0, 20.0, 40)
+    ax = bp.plot.radial_profile(kerr, "nu_nodal", r, a=[0.3, 0.6], mass=10.0)
+    assert len(ax.get_lines()) == 2 and "Hz" in ax.get_ylabel()
+    np.testing.assert_allclose(
+        ax.get_lines()[1].get_ydata(), bp.orbits.nodal_precession_frequency(kerr, r, 10.0, a=0.6)
+    )
+    hertz = ax.get_lines()[1].get_ydata()
+    plt.close(ax.figure)
+    ax = bp.plot.radial_profile(kerr, "nu_nodal", r, a=0.6)  # geometric units, same quantity
+    np.testing.assert_allclose(
+        bp.constants.omega_to_hz(ax.get_lines()[0].get_ydata(), 10.0), hertz, rtol=1e-9
+    )
+    bp.plot.radial_profile(
+        [(rn, {"Q": 0.5}), (kerr, {"a": 0.5}, "Kerr")],
+        "nu_r",
+        r,
+        ax=ax,
+        line_kwargs=[None, {"c": "k"}],
+    )
+    y = ax.get_lines()[1].get_ydata()
+    r_isco = float(bp.orbits.isco(rn, Q=0.5))
+    assert np.isnan(y[r < r_isco]).all() and np.isfinite(y[r > r_isco]).all()
+    assert ax.get_lines()[2].get_color() == "k" and ax.get_lines()[2].get_label() == "Kerr"
+    bp.plot.radial_profile(rn, lambda m, x, **p: m.f(x, **p), r, Q=0.5, ax=ax)
+    np.testing.assert_allclose(ax.get_lines()[3].get_ydata(), 1 - 2 / r + 0.25 / r**2)
+    plt.close(ax.figure)
+    with pytest.raises(ValueError, match="Unknown radial quantity"):
+        bp.plot.radial_profile(rn, "isco", r, Q=0.5)
+    with pytest.raises(ValueError, match="line_kwargs"):
+        bp.plot.radial_profile(rn, "nu_r", r, Q=0.5, color="k")
+    with pytest.raises(bp.errors.NodalPrecessionUnavailableError):
+        bp.plot.radial_profile(rn, "nu_nodal", r, Q=0.5)
+
+
+def test_corner_of_several_results():
+    first, second = _fake_result(), _fake_result()
+    second.samples = second.samples * [1.2, 1.0]
+    fig = bp.plot.corner([first, second], labels=["A", "B"], colors=["C0", "C3"])
+    assert len(fig.axes) == 4
+    assert [t.get_text() for t in fig.legends[0].get_texts()] == ["A", "B"]
+    low, high = fig.axes[0].get_xlim()
+    assert low <= first.samples[:, 0].min() and high >= second.samples[:, 0].max()
+    colors = {tuple(np.round(p.get_edgecolor(), 3)) for p in fig.axes[0].patches}
+    assert len(colors) == 2  # one color per histogram
+    plt.close(fig)
+    with pytest.raises(ValueError, match=r"no parameter\(s\) \['a'\]"):
+        bp.plot.corner([first, second], parameters=["a"])
+    with pytest.raises(ValueError, match="labels has 1 entries for 2 results"):
+        bp.plot.corner([first, second], labels=["A"])
